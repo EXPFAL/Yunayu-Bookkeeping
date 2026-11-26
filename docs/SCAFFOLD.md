@@ -358,7 +358,7 @@ interface SemesterBudgetEngine {
 ### 10.2 存储与数据口径
 
 - **月度预算**：经 DataStore 单 key（`budget_prefs` / `monthly_budget_cents`）持久化，未设置发射 `0` 由 UI 转译引导态。
-- **预算引擎**：`剩余 ÷ 剩余天数 × 7` 实时推导周额度；额度不落库（`Flow.combine` 单一事实来源）。
+- **预算引擎**：月剩余 = max(月预算 − 当月支出 + 本月抵消收入, 0)；抵消收入 = 当月收入中标签名不是「生活费」的部分（`IncomeTags.LIVING_ALLOWANCE_TAG`）。周额度在周起点冻结（含周前抵消收入）× 本周∩本月天数 ÷ 周起点到月末天数；本周还可花 = max(周额度 − 本周支出 + 本周抵消收入, 0)。额度不落库（`Flow.combine` 单一事实来源）。
 - **最近列表口径**：`transactions JOIN tags` 取 `tag_name`，`LIMIT` 最近 N 笔按 `occurred_at` 倒序，`distinctUntilChanged` 抑制重复发射。
 - **预测补足语义**：`recent` 高频分类不足时以 `roots` 补足、按 `id` 去重后取前 4。
 
@@ -685,7 +685,7 @@ interface SemesterBudgetEngine {
 ### 19.1 收入种子化机制与 SQLite NULL 唯一空洞对策
 
 - **运行时幂等种子化**：`EnsureIncomeTagsUseCase` 挂 `YunayuApplication.onCreate` 第三协程（`ensureIncomeTags()`，仿 `ensureReports()`），不走 migration、不改 `seedCallback`（后者仅新建库事务内生效）。启动时补齐「收入」根类与 6 种子子标签：根类仅经 `TagRepository.addRootTag` 白名单创建，子标签按名幂等补齐（已存在跳过、竞态命中 `DuplicateTagNameException` 计入 skipped、其余异常上抛）。
-- **IncomeTags 单一数据源**：`IncomeTags.INCOME_ROOT_NAME = "收入"`、`INCOME_ROOT_ICON = "💰"`、`INCOME_SEED_SUB_TAGS = [生活费, 还款, AA收款, 理财收益, 兼职经营, 其他收入]`（列表顺序即 sortOrder 递增）。种子化、收支过滤、LLM 白名单统一引用本处常量，避免根名/子标签/图标多处硬编码漂移。
+- **IncomeTags 单一数据源**：`IncomeTags.INCOME_ROOT_NAME = "收入"`、`INCOME_ROOT_ICON = "💰"`、`LIVING_ALLOWANCE_TAG = "生活费"`、`INCOME_SEED_SUB_TAGS = [生活费, 还款, AA收款, 理财收益, 兼职经营, 其他收入]`（列表顺序即 sortOrder 递增）。种子化、收支过滤、LLM 白名单与预算抵消排除统一引用本处常量，避免根名/子标签/图标多处硬编码漂移。
 - **addRootTag 白名单 + 内存判重**：`TagRepositoryImpl.addRootTag` 仅接受 `IncomeTags.INCOME_ROOT_NAME`（白名单外抛 `IllegalArgumentException`）；因 SQLite 唯一索引 `(parent_id, name)` 对 `parent_id IS NULL` 不生效（NULL 互不相等，根节点重名不会被索引拦截，见 §7.2），根级重名须内存判重（`getAll().any { it.parentId == null && it.name == trimmed }` 命中抛 `DuplicateTagNameException`）。
 - **根只读闭环**：收入根自然纳入 `TagManageScreen` 展示，根只读规则沿用 §11.3（`renameTag` / `deleteTag` 对 `parentId == null` 抛异常，UI 不暴露入口 + 仓储层拒绝双重防护）。
 

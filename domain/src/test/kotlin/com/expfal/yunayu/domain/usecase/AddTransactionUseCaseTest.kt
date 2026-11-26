@@ -107,6 +107,11 @@ class AddTransactionUseCaseTest {
             startInclusiveMs: Long,
             endExclusiveMs: Long,
         ): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)
 

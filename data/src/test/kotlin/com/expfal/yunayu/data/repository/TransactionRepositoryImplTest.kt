@@ -79,6 +79,17 @@ class TransactionRepositoryImplTest {
     }
 
     @Test
+    fun `observeIncomeSumExcludingTagBetween delegates to dao with window and tag`() = runTest {
+        val dao = FakeTransactionDao().apply { incomeSumExcludingTagFlow = flowOf(5_500L) }
+        val repository = TransactionRepositoryImpl(dao, FakeAccountDao())
+
+        val sum = repository.observeIncomeSumExcludingTagBetween(100L, 200L, "生活费").first()
+
+        assertEquals(5_500L, sum)
+        assertEquals(listOf(Triple(100L, 200L, "生活费")), dao.incomeSumExcludingTagCalls)
+    }
+
+    @Test
     fun `observeHeldCents with zero initial balance returns transaction net`() = runTest {
         val dao = FakeTransactionDao().apply { heldCentsFlow = flowOf(-5_000L) }
         val repository = TransactionRepositoryImpl(dao, FakeAccountDao())

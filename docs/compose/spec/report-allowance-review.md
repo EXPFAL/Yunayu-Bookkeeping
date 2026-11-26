@@ -58,7 +58,8 @@ commits:
 
 ### 2.5 不做
 
-- 不改 `MonthlyBudgetEngine`、不新 schema、不自动 AI、不做四维/打卡/应用锁。
+- 本规格交付时不改 `MonthlyBudgetEngine`、不新 schema、不自动 AI、不做四维/打卡/应用锁。
+- **后续产品变更（非本规格）**：非「生活费」收入按方案 1 抵消月/周可花额度，有意改动 `MonthlyBudgetEngine`；报告 Hero 仍只复用今日快照，不单独实现第二套算法。
 
 ### 2.6 测试边界
 

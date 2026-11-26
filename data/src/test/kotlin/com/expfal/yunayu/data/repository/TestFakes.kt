@@ -201,6 +201,19 @@ class FakeTransactionDao : TransactionDao {
         return expenseSumFlow
     }
 
+    var incomeSumExcludingTagFlow: Flow<Long> = flowOf(0L)
+    val incomeSumExcludingTagCalls =
+        mutableListOf<Triple<Long, Long, String>>()
+
+    override fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long> {
+        incomeSumExcludingTagCalls += Triple(startInclusiveMs, endExclusiveMs, excludedTagName)
+        return incomeSumExcludingTagFlow
+    }
+
     override fun observeHeldCents(): Flow<Long> = heldCentsFlow
 
     override suspend fun getWindowTotals(

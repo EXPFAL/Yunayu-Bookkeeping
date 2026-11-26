@@ -165,6 +165,11 @@ class UpdateTransactionUseCaseTest {
         override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)
 

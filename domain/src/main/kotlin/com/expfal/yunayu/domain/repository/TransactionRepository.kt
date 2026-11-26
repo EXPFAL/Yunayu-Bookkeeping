@@ -37,6 +37,16 @@ interface TransactionRepository {
      */
     fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long>
 
+    /**
+     * 观察时间窗内收入总额（分）：`[startInclusiveMs, endExclusiveMs)`，排除标签名为
+     * [excludedTagName] 的收入；未挂标签的收入计入。无匹配时发射 `0`。
+     */
+    fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long>
+
     /** 观察最近 [limit] 笔交易摘要（含标签名），按发生时间倒序。 */
     fun observeRecent(limit: Int): Flow<List<RecentTransaction>>
 

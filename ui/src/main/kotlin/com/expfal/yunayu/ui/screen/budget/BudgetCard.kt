@@ -72,7 +72,8 @@ private fun ActiveCard(
     modifier: Modifier = Modifier,
 ) {
     val budget = snapshot.monthlyBudgetCents
-    val ratio = if (budget > 0L) snapshot.spentCents.toFloat() / budget else 0f
+    val effectiveBudget = budget + snapshot.budgetOffsetIncomeCents
+    val ratio = if (effectiveBudget > 0L) snapshot.spentCents.toFloat() / effectiveBudget else 0f
     val progressColor = when {
         ratio >= 1f -> MaterialTheme.colorScheme.error
         ratio >= 0.8f -> MaterialTheme.colorScheme.tertiary

@@ -121,6 +121,23 @@ interface TransactionDao {
     )
     fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long>
 
+    /**
+     * 观察时间窗内收入总额（分），排除标签名为 [excludedTagName] 的收入；
+     * 未挂标签的收入计入。无匹配行时返回 0。
+     */
+    @Query(
+        "SELECT COALESCE(SUM(t.amount_cents), 0) FROM transactions t " +
+            "LEFT JOIN tags tag ON tag.id = t.tag_id " +
+            "WHERE t.occurred_at >= :startInclusiveMs AND t.occurred_at < :endExclusiveMs " +
+            "AND t.type = 'INCOME' " +
+            "AND (tag.name IS NULL OR tag.name != :excludedTagName)",
+    )
+    fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long>
+
     /** 观察持有资金（分）= 累计收入 − 累计支出（全历史），无交易时返回 0。 */
     @Query(
         "SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount_cents ELSE -amount_cents END), 0) " +

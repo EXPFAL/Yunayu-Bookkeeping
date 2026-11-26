@@ -53,6 +53,16 @@ class TransactionRepositoryImpl @Inject constructor(
         endExclusiveMs: Long,
     ): Flow<Long> = transactionDao.observeExpenseSumBetween(startInclusiveMs, endExclusiveMs)
 
+    override fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long> = transactionDao.observeIncomeSumExcludingTagBetween(
+        startInclusiveMs,
+        endExclusiveMs,
+        excludedTagName,
+    )
+
     override fun observeHeldCents(): Flow<Long> = combine(
         transactionDao.observeHeldCents(),
         accountDao.observeInitialBalanceSum(),

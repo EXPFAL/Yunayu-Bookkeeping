@@ -122,6 +122,11 @@ class MergeTagsUseCaseTest {
             startInclusiveMs: Long,
             endExclusiveMs: Long,
         ): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeRecent(limit: Int): Flow<List<RecentTransaction>> = flowOf(emptyList())
 

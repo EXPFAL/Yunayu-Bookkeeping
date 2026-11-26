@@ -2,6 +2,7 @@ package com.expfal.yunayu.domain.usecase
 
 import com.expfal.yunayu.domain.model.AccountFilter
 import com.expfal.yunayu.domain.model.CategoryExpense
+import com.expfal.yunayu.domain.model.IncomeTags
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
@@ -78,6 +79,78 @@ class MonthlyBudgetEngineImplTest {
         val snapshot = engine.observeSnapshot(today).first()
 
         assertEquals(10_000L, snapshot.spentCents)
+    }
+
+    @Test
+    fun `living allowance income does not offset remaining`() = runTest {
+        val livingTagId = 11L
+        val transactions = MutableStateFlow(
+            listOf(
+                expense(10_000L, LocalDate.of(2026, 3, 10)),
+                income(50_000L, LocalDate.of(2026, 3, 12), tagId = livingTagId),
+            ),
+        )
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                transactions,
+                tagNamesById = mapOf(livingTagId to IncomeTags.LIVING_ALLOWANCE_TAG),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(0L, snapshot.budgetOffsetIncomeCents)
+        assertEquals(90_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `non living income offsets remaining including untagged`() = runTest {
+        val businessTagId = 22L
+        val transactions = MutableStateFlow(
+            listOf(
+                expense(10_000L, LocalDate.of(2026, 3, 10)),
+                income(5_000L, LocalDate.of(2026, 3, 11), tagId = businessTagId),
+                income(3_000L, LocalDate.of(2026, 3, 12)), // 未挂标签 → 计入抵消
+            ),
+        )
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                transactions,
+                tagNamesById = mapOf(businessTagId to "兼职经营"),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(8_000L, snapshot.budgetOffsetIncomeCents)
+        // 100_000 - 10_000 + 8_000
+        assertEquals(98_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `this week offset income increases weekly remaining`() = runTest {
+        val today = LocalDate.of(2026, 3, 11)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                MutableStateFlow(
+                    listOf(
+                        expense(2_000L, LocalDate.of(2026, 3, 10)),
+                        income(1_000L, LocalDate.of(2026, 3, 10)), // 本周抵消
+                    ),
+                ),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(2_000L, snapshot.spentThisWeekCents)
+        assertEquals(1_000L, snapshot.budgetOffsetIncomeCents)
+        // 周起点无周前支出/收入 → quota 30_434；本周还可花 = 30_434 - 2_000 + 1_000
+        assertEquals(30_434L, snapshot.weeklyQuotaCents)
+        assertEquals(29_434L, snapshot.weeklyRemainingCents)
     }
 
     @Test
@@ -255,9 +328,14 @@ class MonthlyBudgetEngineImplTest {
         occurredAt = startOfDayMillis(date),
     )
 
-    private fun income(amountCents: Long, date: LocalDate): Transaction = Transaction(
+    private fun income(
+        amountCents: Long,
+        date: LocalDate,
+        tagId: Long? = null,
+    ): Transaction = Transaction(
         amountCents = amountCents,
         type = TransactionType.INCOME,
+        tagId = tagId,
         occurredAt = startOfDayMillis(date),
     )
 
@@ -278,10 +356,12 @@ class MonthlyBudgetEngineImplTest {
 
     /**
      * [TransactionRepository] 手写 fake：以 MutableStateFlow 驱动交易列表，并仿照 DAO 语义
-     * 在 [observeExpenseSumBetween] 中按窗口过滤支出、排除收入，同时记录窗口入参供断言。
+     * 在 [observeExpenseSumBetween] / [observeIncomeSumExcludingTagBetween] 中按窗口过滤，
+     * 同时记录窗口入参供断言。
      */
     private class FakeTransactionRepository(
         private val transactions: MutableStateFlow<List<Transaction>>,
+        private val tagNamesById: Map<Long, String> = emptyMap(),
     ) : TransactionRepository {
 
         val expenseSumWindows = mutableListOf<Pair<Long, Long>>()
@@ -304,6 +384,20 @@ class MonthlyBudgetEngineImplTest {
                     .filter { it.occurredAt >= startInclusiveMs && it.occurredAt < endExclusiveMs }
                     .sumOf { it.amountCents }
             }
+        }
+
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = transactions.map { list ->
+            list.filter { it.type == TransactionType.INCOME }
+                .filter { it.occurredAt >= startInclusiveMs && it.occurredAt < endExclusiveMs }
+                .filter { tx ->
+                    val name = tx.tagId?.let { tagNamesById[it] }
+                    name == null || name != excludedTagName
+                }
+                .sumOf { it.amountCents }
         }
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)

@@ -16,6 +16,19 @@ object IncomeTags {
     /** 收入根类图标，与既有根类 emoji 图标风格一致。 */
     const val INCOME_ROOT_ICON = "💰"
 
+    /**
+     * 生活费到账标签名。月预算已单独设定额度，该标签收入不计入「抵消收入」，
+     * 避免设预算后又记一笔生活费到账导致双重抬额度。
+     */
+    const val LIVING_ALLOWANCE_TAG = "生活费"
+
     /** 收入种子子标签（列表顺序即 sortOrder 递增）。 */
-    val INCOME_SEED_SUB_TAGS = listOf("生活费", "还款", "AA收款", "理财收益", "兼职经营", "其他收入")
+    val INCOME_SEED_SUB_TAGS = listOf(
+        LIVING_ALLOWANCE_TAG,
+        "还款",
+        "AA收款",
+        "理财收益",
+        "兼职经营",
+        "其他收入",
+    )
 }
