@@ -299,10 +299,6 @@ class OrganizeViewModelTest {
 
         override suspend fun delete(transactionId: Long) = Unit
 
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
-
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(
             startInclusiveMs: Long,
@@ -354,6 +350,7 @@ class OrganizeViewModelTest {
 
     /** [TagRepository] 手写 fake：返回预置根 / 子标签。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         var roots: List<Tag> = emptyList()
         var childrenByParent: Map<Long, List<Tag>> = emptyMap()

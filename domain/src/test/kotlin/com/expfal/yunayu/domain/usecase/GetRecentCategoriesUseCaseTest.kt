@@ -198,6 +198,7 @@ class GetRecentCategoriesUseCaseTest {
 
     /** [TagRepository] 手写 fake：记录聚合查询入参，返回预置结果，可注入查询异常模拟降级。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         var recentTags: List<Tag> = emptyList()
         var rootTags: List<Tag> = emptyList()

@@ -1,6 +1,8 @@
 package com.expfal.yunayu.data.repository
 
+import com.expfal.yunayu.data.local.dao.ReportDao
 import com.expfal.yunayu.data.local.dao.TransactionDao
+import com.expfal.yunayu.data.local.entity.ReportEntity
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.domain.model.DuplicateTagNameException
 import com.expfal.yunayu.domain.model.IncomeTags
@@ -8,6 +10,8 @@ import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TagDeleteImpact
 import com.expfal.yunayu.domain.model.TransactionType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,7 +30,7 @@ class TagRepositoryImplTest {
                 ),
             )
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val children = repository.getChildren(1L)
 
@@ -43,7 +47,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `getChildren returns empty list for missing parent`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val children = repository.getChildren(999L)
 
@@ -64,7 +68,7 @@ class TagRepositoryImplTest {
                 ),
             )
         }
-        val repository = TagRepositoryImpl(FakeTagDao(), transactionDao, FakeTagMergeExecutor())
+        val repository = repository(transactions = transactionDao)
 
         val tags = repository.getRecentUsedTags(sinceEpochMillis = 1000L, type = TransactionType.INCOME, limit = 4)
 
@@ -80,7 +84,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `getRecentUsedTags returns empty list when no rows`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val tags = repository.getRecentUsedTags(sinceEpochMillis = 0L, type = TransactionType.EXPENSE, limit = 4)
 
@@ -94,7 +98,7 @@ class TagRepositoryImplTest {
             nextSortOrderByParent = mapOf(1L to 5)
             nextInsertId = 42L
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val id = repository.addSubTag(parentId = 1L, name = "  教材  ", icon = "📖")
 
@@ -113,7 +117,7 @@ class TagRepositoryImplTest {
     @Test
     fun `addSubTag throws DuplicateTagNameException on duplicate name`() = runTest {
         val dao = FakeTagDao().apply { countByNameResult = 1 }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.addSubTag(1L, "教材") }
 
@@ -122,7 +126,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `addSubTag rejects blank name`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val error = captureError { repository.addSubTag(1L, "   ") }
 
@@ -136,7 +140,7 @@ class TagRepositoryImplTest {
             allTags = listOf(tagEntity(1L, "学习"), tagEntity(2L, "社交"))
             nextInsertId = 42L
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val id = repository.addRootTag("  " + IncomeTags.INCOME_ROOT_NAME + "  ", "💰")
 
@@ -154,7 +158,7 @@ class TagRepositoryImplTest {
     @Test
     fun `addRootTag throws DuplicateTagNameException when root name exists`() = runTest {
         val dao = FakeTagDao().apply { allTags = listOf(tagEntity(1L, IncomeTags.INCOME_ROOT_NAME)) }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.addRootTag(IncomeTags.INCOME_ROOT_NAME, null) }
 
@@ -163,7 +167,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `addRootTag rejects blank name`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val error = captureError { repository.addRootTag("   ", null) }
 
@@ -173,7 +177,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `addRootTag rejects non-whitelisted name`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val error = captureError { repository.addRootTag("学习", null) }
 
@@ -184,7 +188,7 @@ class TagRepositoryImplTest {
     @Test
     fun `renameTag rejects root tag`() = runTest {
         val dao = FakeTagDao().apply { allTags = listOf(tagEntity(1L, "学习")) }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.renameTag(1L, "新名") }
 
@@ -200,7 +204,7 @@ class TagRepositoryImplTest {
                 tagEntity(3L, "考证", 1L),
             )
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.renameTag(3L, "教材") }
 
@@ -210,7 +214,9 @@ class TagRepositoryImplTest {
     @Test
     fun `renameTag renames non-root tag with trimmed name`() = runTest {
         val dao = FakeTagDao().apply { allTags = listOf(tagEntity(2L, "教材", 1L)) }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val transactions = FakeTransactionDao().apply { occurredAtsByTagIdsResult = listOf(10L, 10L, 20L) }
+        val reports = RecordingReportDao()
+        val repository = repository(dao, transactions, reports)
 
         repository.renameTag(2L, "  高数  ")
 
@@ -219,6 +225,12 @@ class TagRepositoryImplTest {
         assertEquals(2L, id)
         assertEquals("高数", name)
         assertTrue(updatedAt > 0L)
+        assertEquals(listOf(listOf(2L)), transactions.occurredAtsByTagIdsCalls)
+        assertEquals(listOf(10L, 20L), reports.invalidated)
+
+        repository.renameTag(2L, " 高数 ")
+        assertEquals(1, dao.renameCalls.size)
+        assertEquals(listOf(10L, 20L), reports.invalidated)
     }
 
     @Test
@@ -227,7 +239,7 @@ class TagRepositoryImplTest {
             allTags = listOf(tagEntity(2L, "教材", 1L))
             renameResult = 0
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.renameTag(2L, "高数") }
 
@@ -238,7 +250,7 @@ class TagRepositoryImplTest {
     @Test
     fun `deleteTag rejects root tag`() = runTest {
         val dao = FakeTagDao().apply { allTags = listOf(tagEntity(1L, "学习")) }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.deleteTag(1L) }
 
@@ -249,7 +261,7 @@ class TagRepositoryImplTest {
     @Test
     fun `deleteTag deletes non-root tag by id`() = runTest {
         val dao = FakeTagDao().apply { allTags = listOf(tagEntity(2L, "教材", 1L)) }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         repository.deleteTag(2L)
 
@@ -268,7 +280,7 @@ class TagRepositoryImplTest {
             )
         }
         val transactionDao = FakeTransactionDao().apply { countByTagIdsResult = 7 }
-        val repository = TagRepositoryImpl(dao, transactionDao, FakeTagMergeExecutor())
+        val repository = repository(dao, transactionDao)
 
         val impact = repository.getDeleteImpact(2L)
 
@@ -284,7 +296,7 @@ class TagRepositoryImplTest {
                 tagEntity(3L, "B", 2L),
             )
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val impact = repository.getDeleteImpact(2L)
 
@@ -294,7 +306,7 @@ class TagRepositoryImplTest {
 
     @Test
     fun `getDeleteImpact throws on missing tag`() = runTest {
-        val repository = TagRepositoryImpl(FakeTagDao(), FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository()
 
         val error = captureError { repository.getDeleteImpact(999L) }
 
@@ -312,7 +324,7 @@ class TagRepositoryImplTest {
             )
         }
         val executor = FakeTagMergeExecutor()
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), executor)
+        val repository = repository(dao, executor = executor)
 
         repository.mergeTags(keepTagId = 2L, dropTagId = 3L)
 
@@ -324,7 +336,7 @@ class TagRepositoryImplTest {
         val dao = FakeTagDao().apply {
             allTags = listOf(tagEntity(1L, "学习"), tagEntity(2L, "教材", 1L))
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.mergeTags(keepTagId = 1L, dropTagId = 2L) }
 
@@ -342,7 +354,7 @@ class TagRepositoryImplTest {
                 tagEntity(4L, "考证", 1L),
             )
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.mergeTags(keepTagId = 4L, dropTagId = 2L) }
 
@@ -355,7 +367,7 @@ class TagRepositoryImplTest {
         val dao = FakeTagDao().apply {
             allTags = listOf(tagEntity(1L, "学习"), tagEntity(2L, "教材", 1L))
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.mergeTags(keepTagId = 2L, dropTagId = 999L) }
 
@@ -368,12 +380,91 @@ class TagRepositoryImplTest {
         val dao = FakeTagDao().apply {
             allTags = listOf(tagEntity(1L, "学习"), tagEntity(2L, "教材", 1L))
         }
-        val repository = TagRepositoryImpl(dao, FakeTransactionDao(), FakeTagMergeExecutor())
+        val repository = repository(dao)
 
         val error = captureError { repository.mergeTags(keepTagId = 2L, dropTagId = 2L) }
 
         assertEquals(IllegalArgumentException::class.java, error?.javaClass)
         assertEquals("不可合并到自身", error?.message)
+    }
+
+    @Test
+    fun `reordering a snapshot preserves newer names and icons`() = runTest {
+        val dao = FakeTagDao().apply {
+            allTags = listOf(tagEntity(11L, "旧名", 1L), tagEntity(12L, "考证", 1L, 1))
+        }
+        val repository = repository(dao)
+        val snapshot = repository.getChildren(1L)
+        dao.allTags = listOf(dao.allTags[0].copy(name = "新名", icon = "书"), dao.allTags[1])
+
+        repository.updateSortOrder(snapshot.reversed())
+
+        val persisted = repository.observeAll().first()
+        assertEquals(listOf(12L, 11L), persisted.map { it.id })
+        assertEquals(listOf(0, 1), persisted.map { it.sortOrder })
+        assertEquals("新名", persisted.last().name)
+        assertEquals("书", persisted.last().icon)
+        assertTrue(persisted.all { it.updatedAt > 200L && it.createdAt == 100L })
+    }
+
+    @Test
+    fun `stale or incomplete sibling snapshots are rejected without changing any sort order`() = runTest {
+        val dao = FakeTagDao().apply {
+            allTags = listOf(tagEntity(11L, "教材", 1L), tagEntity(12L, "考证", 1L, 1))
+        }
+        val repository = repository(dao)
+        val original = repository.getChildren(1L)
+        val (a, b) = original
+        for (stale in listOf(
+            listOf(b),
+            listOf(b, b),
+            listOf(b, a.copy(parentId = 2L)),
+            listOf(b, a.copy(id = 99L)),
+            listOf(b, a.copy(sortOrder = 2)),
+        )) {
+            assertTrue(captureError { repository.updateSortOrder(stale) } is IllegalArgumentException)
+            assertEquals(original, repository.getChildren(1L))
+        }
+    }
+
+    @Test
+    fun `deleteTag invalidates reports for the current subtree excluding siblings`() = runTest {
+        val dao = FakeTagDao().apply {
+            allTags = listOf(tagEntity(2L, "教材", 1L), tagEntity(3L, "高数", 2L), tagEntity(4L, "其他", 1L))
+        }
+        val transactions = FakeTransactionDao().apply { occurredAtsByTagIdsResult = listOf(10L, 20L) }
+        val reports = RecordingReportDao()
+        val repository = repository(dao, transactions, reports)
+        repository.getDeleteImpact(2L)
+        dao.allTags += tagEntity(5L, "习题", 3L)
+
+        repository.deleteTag(2L)
+
+        assertEquals(listOf(listOf(2L, 3L, 5L)), transactions.occurredAtsByTagIdsCalls)
+        assertEquals(listOf(10L, 20L), reports.invalidated)
+        assertEquals(listOf(4L), repository.getAll().map { it.id })
+    }
+
+    private fun repository(
+        tags: FakeTagDao = FakeTagDao(),
+        transactions: FakeTransactionDao = FakeTransactionDao(),
+        reports: RecordingReportDao = RecordingReportDao(),
+        executor: FakeTagMergeExecutor = FakeTagMergeExecutor(),
+    ) = TagRepositoryImpl(tags, transactions, executor, TagWriteTransaction { change -> change(reports) })
+
+    private class RecordingReportDao : ReportDao {
+        val invalidated = mutableListOf<Long>()
+
+        override suspend fun invalidateDependentReports(epochMillis: Long, weekEnd: Long, monthEnd: Long, yearEnd: Long) {
+            invalidated += epochMillis
+        }
+
+        override fun observeByType(type: String): Flow<List<ReportEntity>> = error("unused")
+        override suspend fun getAll(): List<ReportEntity> = error("unused")
+        override suspend fun getByKey(type: String, periodKey: String): ReportEntity? = error("unused")
+        override suspend fun upsert(report: ReportEntity): Unit = error("unused")
+        override suspend fun insertAll(reports: List<ReportEntity>): List<Long> = error("unused")
+        override suspend fun deleteAll(): Unit = error("unused")
     }
 
     private fun tagEntity(id: Long, name: String, parentId: Long? = null, sortOrder: Int = 0) =

@@ -28,14 +28,6 @@ interface TransactionRepository {
      */
     suspend fun updateTransaction(transaction: Transaction)
 
-    /** 观察全部交易，按发生时间倒序。 */
-    /** 全表观察；生产 UI 请改用 [observeRecent] / [observeFiltered]，避免大账本内存膨胀。 */
-    @Deprecated("Prefer observeRecent/observeFiltered; full-table Flow is a memory hazard")
-    fun observeAll(): Flow<List<Transaction>>
-
-    /** 观察挂在指定学业标签下的交易，按发生时间倒序。 */
-    fun observeByTag(tagId: Long): Flow<List<Transaction>>
-
     /**
      * 观察时间窗内的支出总额（分）：`[startInclusiveMs, endExclusiveMs)`，仅统计支出，
      * 无匹配交易时发射 `0`。

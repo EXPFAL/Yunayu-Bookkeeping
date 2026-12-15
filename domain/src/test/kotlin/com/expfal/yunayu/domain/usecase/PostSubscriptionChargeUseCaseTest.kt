@@ -98,6 +98,8 @@ class PostSubscriptionChargeUseCaseTest {
         private val studyRootId: Long,
         private val subscriptionTagId: Long,
     ) : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
+
         override fun observeChildren(parentId: Long?) = flowOf(emptyList<Tag>())
 
         override suspend fun getChildren(parentId: Long?): List<Tag> = when (parentId) {

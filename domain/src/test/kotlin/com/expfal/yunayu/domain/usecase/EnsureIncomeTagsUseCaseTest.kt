@@ -107,6 +107,7 @@ class EnsureIncomeTagsUseCaseTest {
 
     /** [TagRepository] 手写 fake：维护根/子标签状态，记录新增入参并可注入竞态重名异常。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         private val roots = mutableListOf<Tag>()
         private val childrenByParent = mutableMapOf<Long, MutableList<Tag>>()

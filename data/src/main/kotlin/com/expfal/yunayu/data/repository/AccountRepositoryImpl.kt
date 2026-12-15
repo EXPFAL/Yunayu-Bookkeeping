@@ -17,8 +17,9 @@ import com.expfal.yunayu.data.local.entity.AccountEntity
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountDeleteImpact
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
-import com.expfal.yunayu.domain.repository.AccountRepository
+import com.expfal.yunayu.domain.repository.AccountManagementRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -44,7 +45,7 @@ internal fun MutablePreferences.writeLastUsedAccountId(id: Long?) {
     }
 }
 
-/** [AccountRepository] 的 Room + DataStore 实现。 */
+/** [AccountManagementRepository] 的 Room + DataStore 实现。 */
 @Singleton
 class AccountRepositoryImpl @Inject constructor(
     private val database: YunayuDatabase,
@@ -52,10 +53,15 @@ class AccountRepositoryImpl @Inject constructor(
     private val transactionDao: TransactionDao,
     private val transferDao: TransferDao,
     @ApplicationContext private val context: Context,
-) : AccountRepository {
+) : AccountManagementRepository {
 
     override fun observeAccounts(): Flow<List<Account>> =
         accountDao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
+    override fun observeAccountsWithTransactionCounts(): Flow<List<AccountWithTransactionCount>> =
+        accountDao.observeWithTransactionCounts().map { rows ->
+            rows.map { AccountWithTransactionCount(it.account.toDomain(), it.transactionCount) }
+        }
 
     override suspend fun getAccounts(): List<Account> =
         accountDao.getAll().map { it.toDomain() }
@@ -148,9 +154,6 @@ class AccountRepositoryImpl @Inject constructor(
             affectedTransactionCount = transactionDao.countByAccountId(id),
             affectedTransferCount = transferDao.countByAccountId(id),
         )
-
-    override suspend fun getTransactionCounts(): Map<Long, Int> =
-        transactionDao.countGroupedByAccountId().associate { it.accountId to it.cnt }
 
     override suspend fun deleteAccount(id: Long) {
         accountDao.deleteById(id)

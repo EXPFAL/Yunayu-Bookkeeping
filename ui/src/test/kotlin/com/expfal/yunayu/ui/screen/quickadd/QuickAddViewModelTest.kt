@@ -1342,6 +1342,8 @@ class QuickAddViewModelTest {
 
     /** [TagRepository] 手写 fake：返回预置的最近/根标签，可配置异常模拟加载失败。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
+
         var treeLoads = 0
         override suspend fun getAll(): List<Tag> {
             treeLoads++
@@ -1451,10 +1453,6 @@ class QuickAddViewModelTest {
         }
 
         override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(

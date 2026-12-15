@@ -12,6 +12,9 @@ interface TagRepository {
     /** 观察指定父节点下的子标签（根节点传 `null`），按 sortOrder 升序。 */
     fun observeChildren(parentId: Long?): Flow<List<Tag>>
 
+    /** 观察全部标签；任一标签增删改后重发。生产实现应为单次全表 Flow。 */
+    fun observeAll(): Flow<List<Tag>>
+
     /** 一次性获取指定父节点下的子标签（根节点传 `null`）。 */
     suspend fun getChildren(parentId: Long?): List<Tag>
 

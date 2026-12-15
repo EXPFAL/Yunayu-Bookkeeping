@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
-import com.expfal.yunayu.ui.screen.quickadd.NumberPad
+import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatTime
 import com.expfal.yunayu.ui.util.parseAmountToCents
@@ -91,7 +92,8 @@ fun EditTransferScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             when {
                 uiState.loading -> {
@@ -111,7 +113,14 @@ fun EditTransferScreen(
                     }
                 }
                 else -> {
-                    Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                    EditEntryLayout(
+                        saving = uiState.saving,
+                        saveFailed = uiState.saveFailed,
+                        onDigit = viewModel::onDigit,
+                        onDelete = viewModel::onDelete,
+                        onSave = viewModel::onSave,
+                        onCancel = onBack,
+                    ) {
                         Text(
                             text = "¥ " + formatCents(parseAmountToCents(uiState.amountText) ?: 0L),
                             style = MaterialTheme.typography.displayLarge,
@@ -133,7 +142,11 @@ fun EditTransferScreen(
                             onSelect = viewModel::onSelectTo,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        EditNoteField(note = uiState.note, onNoteChange = viewModel::onNoteChange)
+                        LedgerNoteField(
+                            note = uiState.note,
+                            onNoteChange = viewModel::onNoteChange,
+                            enabled = !uiState.saving,
+                        )
                         Text(
                             text = "时间  " + formatTime(uiState.occurredAt),
                             style = MaterialTheme.typography.bodyMedium,
@@ -145,29 +158,6 @@ fun EditTransferScreen(
                         )
                         uiState.validationError?.let {
                             Text(it, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 28.dp),
-                    ) {
-                        NumberPad(onDigit = viewModel::onDigit, onDelete = viewModel::onDelete)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        EditActionsRow(
-                            saving = uiState.saving,
-                            onSave = viewModel::onSave,
-                            onCancel = onBack,
-                        )
-                        if (uiState.saveFailed) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "刚才没保存上，再试一次",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                 }

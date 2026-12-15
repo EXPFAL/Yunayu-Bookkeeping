@@ -43,12 +43,6 @@ class TransactionRepositoryImpl @Inject constructor(
         transactionDao.update(transaction.toEntity(existing.createdAt))
     }
 
-    override fun observeAll(): Flow<List<Transaction>> =
-        transactionDao.observeAll().map { entities -> entities.mapNotNull { it.toDomainOrNull() } }
-
-    override fun observeByTag(tagId: Long): Flow<List<Transaction>> =
-        transactionDao.observeByTag(tagId).map { entities -> entities.mapNotNull { it.toDomainOrNull() } }
-
     override fun observeExpenseSumBetween(
         startInclusiveMs: Long,
         endExclusiveMs: Long,

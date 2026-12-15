@@ -1,6 +1,8 @@
 package com.expfal.yunayu.data.local.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
 import com.expfal.yunayu.data.local.entity.AccountEntity
@@ -13,6 +15,19 @@ interface AccountDao {
     /** 观察全部账户，按创建时间升序（同刻按 id 升序，保证种子顺序稳定）。 */
     @Query("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
     fun observeAll(): Flow<List<AccountEntity>>
+
+    data class AccountWithCountRow(
+        @Embedded val account: AccountEntity,
+        @ColumnInfo(name = "transaction_count") val transactionCount: Int,
+    )
+
+    /** 同一快照观察账户和交易数。只计匹配的交易主键，未挂交易的账户仍返回 0。 */
+    @Query(
+        "SELECT a.*, COUNT(t.id) AS transaction_count " +
+            "FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id " +
+            "GROUP BY a.id ORDER BY a.created_at ASC, a.id ASC",
+    )
+    fun observeWithTransactionCounts(): Flow<List<AccountWithCountRow>>
 
     /** 一次性获取全部账户（启动补齐幂等校验等场景使用）。 */
     @Query("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")

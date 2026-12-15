@@ -24,6 +24,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -46,13 +47,16 @@ class TagManageViewModelTest {
 
     @Test
     fun `loads four root partitions`() = runTest {
-        val viewModel = viewModel(fourRootRepo())
+        val repo = fourRootRepo()
+        val viewModel = viewModel(repo)
         runCurrent()
 
         val state = viewModel.uiState.value
         assertFalse(state.loading)
         assertEquals(listOf(1L, 2L, 3L, 4L), state.roots.map { it.id })
         assertEquals(setOf(1L, 2L, 3L, 4L), state.childrenByRoot.keys)
+        assertTrue(state.childrenByRoot.values.all { it.isEmpty() })
+        assertEquals(1, repo.allTags.subscriptionCount.value)
     }
 
     @Test
@@ -65,6 +69,7 @@ class TagManageViewModelTest {
         runCurrent()
 
         assertEquals(listOf(Triple(1L, "教材", null)), repo.added)
+        assertEquals("教材", viewModel.uiState.value.childrenByRoot.getValue(1L).single().name)
         assertNull(viewModel.uiState.value.errorMessage)
         assertFalse(viewModel.uiState.value.busy)
     }
@@ -96,7 +101,7 @@ class TagManageViewModelTest {
 
     @Test
     fun `rename succeeds and closes rename state`() = runTest {
-        val repo = fourRootRepo()
+        val repo = fourRootRepo(tag(5, "旧名", 1L))
         val viewModel = viewModel(repo)
         runCurrent()
 
@@ -105,6 +110,7 @@ class TagManageViewModelTest {
         runCurrent()
 
         assertEquals(listOf(5L to "新名"), repo.renamed)
+        assertEquals("新名", viewModel.uiState.value.childrenByRoot.getValue(1L).single().name)
         assertNull(viewModel.uiState.value.renamingTag)
     }
 
@@ -139,9 +145,10 @@ class TagManageViewModelTest {
 
     @Test
     fun `confirmDelete deletes clears state and emits Deleted`() = runTest {
-        val repo = fourRootRepo()
+        val repo = fourRootRepo(tag(5, "教材", 1L))
         val viewModel = viewModel(repo)
         runCurrent()
+        assertEquals(5L, viewModel.uiState.value.childrenByRoot.getValue(1L).single().id)
 
         val events = mutableListOf<TagManageEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -154,6 +161,7 @@ class TagManageViewModelTest {
         runCurrent()
 
         assertEquals(listOf(5L), repo.deletedIds)
+        assertTrue(viewModel.uiState.value.childrenByRoot.getValue(1L).isEmpty())
         assertNull(viewModel.uiState.value.pendingDelete)
         assertEquals(listOf(TagManageEvent.Deleted), events)
     }
@@ -172,9 +180,7 @@ class TagManageViewModelTest {
 
     @Test
     fun `onReorder optimistically updates then rolls back on failure`() = runTest {
-        val repo = fourRootRepo().apply {
-            childrenFlows[1L] = MutableStateFlow(listOf(tag(11, "a", 1L), tag(12, "b", 1L)))
-        }
+        val repo = fourRootRepo(tag(11, "a", 1L), tag(12, "b", 1L))
         val viewModel = viewModel(repo)
         runCurrent()
 
@@ -184,6 +190,7 @@ class TagManageViewModelTest {
         }
 
         val original = viewModel.uiState.value.childrenByRoot.getValue(1L)
+        assertEquals(listOf(11L, 12L), original.map { it.id })
         val gate = CompletableDeferred<Unit>()
         repo.sortGate = gate
 
@@ -201,26 +208,34 @@ class TagManageViewModelTest {
     }
 
     @Test
-    fun `onReorder success keeps new order`() = runTest {
-        val repo = fourRootRepo().apply {
-            childrenFlows[1L] = MutableStateFlow(listOf(tag(11, "a", 1L), tag(12, "b", 1L)))
-        }
+    fun `onReorder failure keeps newer observations for this and other roots`() = runTest {
+        val repo = fourRootRepo(tag(11, "a", 1L), tag(12, "b", 1L))
+        val gate = CompletableDeferred<Unit>()
+        repo.sortGate = gate
         val viewModel = viewModel(repo)
         runCurrent()
 
-        val reordered = listOf(tag(12, "b", 1L), tag(11, "a", 1L))
-        viewModel.onReorder(1L, reordered)
+        viewModel.onReorder(1L, viewModel.uiState.value.childrenByRoot.getValue(1L).reversed())
+        runCurrent()
+        val renamed = tag(12, "新名", 1L)
+        val added = tag(21, "新增", 2L)
+        repo.allTags.value = repo.allTags.value.filter { it.parentId == null } + listOf(renamed, added)
+        runCurrent()
+        assertTrue(viewModel.uiState.value.busy)
+        assertEquals(listOf(renamed), viewModel.uiState.value.childrenByRoot[1L])
+
+        gate.completeExceptionally(RuntimeException("db down"))
         runCurrent()
 
-        assertEquals(reordered, viewModel.uiState.value.childrenByRoot.getValue(1L))
+        assertEquals(listOf(renamed), viewModel.uiState.value.childrenByRoot[1L])
+        assertEquals(listOf(added), viewModel.uiState.value.childrenByRoot[2L])
+        assertEquals("排序保存失败", viewModel.uiState.value.errorMessage)
         assertFalse(viewModel.uiState.value.busy)
     }
 
     @Test
     fun `onReorder success converges with observation flow pushing new order`() = runTest {
-        val repo = fourRootRepo().apply {
-            childrenFlows[1L] = MutableStateFlow(listOf(tag(11, "a", 1L), tag(12, "b", 1L)))
-        }
+        val repo = fourRootRepo(tag(11, "a", 1L), tag(12, "b", 1L))
         val viewModel = viewModel(repo)
         runCurrent()
 
@@ -228,11 +243,9 @@ class TagManageViewModelTest {
         viewModel.onReorder(1L, reordered)
         runCurrent()
 
-        // 模拟持久化成功后观察链重发射新序，最终态应与提交的新序一致
-        repo.childrenFlows.getValue(1L).value = reordered
-        runCurrent()
-
-        assertEquals(reordered, viewModel.uiState.value.childrenByRoot.getValue(1L))
+        // 拖拽只交换元素；新 sortOrder 来自持久化后重发的快照，而非乐观状态。
+        val persisted = listOf(reordered[0], reordered[1].copy(sortOrder = 1))
+        assertEquals(persisted, viewModel.uiState.value.childrenByRoot.getValue(1L))
         assertFalse(viewModel.uiState.value.busy)
     }
 
@@ -375,21 +388,16 @@ class TagManageViewModelTest {
         assertFalse(viewModel.uiState.value.merging)
     }
 
-    private fun fourRootRepo(): FakeTagRepository {
-        val repo = FakeTagRepository()
+    private fun fourRootRepo(vararg children: Tag): FakeTagRepository {
         val roots = listOf(tag(1, "学习"), tag(2, "社交"), tag(3, "生活"), tag(4, "娱乐"))
-        repo.rootsFlow.value = roots
-        roots.forEach { repo.childrenFlows[it.id] = MutableStateFlow(emptyList()) }
-        return repo
+        return FakeTagRepository(roots + children)
     }
 
     private fun tag(id: Long, name: String, parentId: Long? = null) = Tag(id = id, name = name, parentId = parentId)
 
     /** [TagRepository] 手写 fake：以 MutableStateFlow 驱动树观察，记录变更入参并可配置异常/挂起。 */
-    private class FakeTagRepository : TagRepository {
-
-        val rootsFlow = MutableStateFlow<List<Tag>>(emptyList())
-        val childrenFlows = mutableMapOf<Long, MutableStateFlow<List<Tag>>>()
+    private class FakeTagRepository(initial: List<Tag>) : TagRepository {
+        val allTags = MutableStateFlow(initial)
 
         var addError: Throwable? = null
         var renameError: Throwable? = null
@@ -404,18 +412,17 @@ class TagManageViewModelTest {
         val deletedIds = mutableListOf<Long>()
         val mergedCalls = mutableListOf<Pair<Long, Long>>()
         var impactResult = TagDeleteImpact(1, 0, emptyList())
-        var lookupRoots: List<Tag> = emptyList()
-        var lookupChildren: Map<Long, List<Tag>> = emptyMap()
         var impactByTagId: Map<Long, TagDeleteImpact> = emptyMap()
 
+        override fun observeAll(): Flow<List<Tag>> = allTags
+
         override fun observeChildren(parentId: Long?): Flow<List<Tag>> =
-            if (parentId == null) rootsFlow else childrenFlows.getOrPut(parentId) { MutableStateFlow(emptyList()) }
+            allTags.map { tags -> tags.filter { it.parentId == parentId } }
 
         override suspend fun getChildren(parentId: Long?): List<Tag> =
-            if (parentId == null) lookupRoots else lookupChildren[parentId] ?: emptyList()
+            allTags.value.filter { it.parentId == parentId }
 
-        override suspend fun getAll(): List<Tag> =
-            (lookupRoots + lookupChildren.values.flatten()).distinctBy { it.id }
+        override suspend fun getAll(): List<Tag> = allTags.value
 
         override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> =
             tagIds.associateWith { id ->
@@ -427,12 +434,18 @@ class TagManageViewModelTest {
         override suspend fun updateSortOrder(tags: List<Tag>) {
             sortError?.let { throw it }
             sortGate?.let { it.await() }
+            val positions = tags.mapIndexed { index, tag -> tag.id to index }.toMap()
+            allTags.value = allTags.value.map { tag ->
+                positions[tag.id]?.let { tag.copy(sortOrder = it) } ?: tag
+            }.sortedWith(compareBy({ it.sortOrder }, { it.id }))
         }
 
         override suspend fun addSubTag(parentId: Long, name: String, icon: String?): Long {
             addError?.let { throw it }
             added += Triple(parentId, name, icon)
-            return 100L
+            val id = 99L + added.size
+            allTags.value += Tag(id = id, name = name, parentId = parentId, icon = icon)
+            return id
         }
 
         override suspend fun addRootTag(name: String, icon: String?): Long = 0L
@@ -440,6 +453,7 @@ class TagManageViewModelTest {
         override suspend fun renameTag(tagId: Long, newName: String) {
             renameError?.let { throw it }
             renamed += tagId to newName
+            allTags.value = allTags.value.map { if (it.id == tagId) it.copy(name = newName) else it }
         }
 
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact {
@@ -450,6 +464,7 @@ class TagManageViewModelTest {
         override suspend fun deleteTag(tagId: Long) {
             deleteError?.let { throw it }
             deletedIds += tagId
+            allTags.value = allTags.value.filterNot { it.id == tagId }
         }
 
         override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) {
@@ -471,9 +486,7 @@ class TagManageViewModelTest {
     )
 
     private fun mergeCandidateRepo(): FakeTagRepository {
-        val repo = fourRootRepo()
-        repo.lookupRoots = listOf(tag(1, "学习"))
-        repo.lookupChildren = mapOf(1L to listOf(tag(11, "教材", 1L), tag(12, "教材费", 1L)))
+        val repo = fourRootRepo(tag(11, "教材", 1L), tag(12, "教材费", 1L))
         repo.impactByTagId = mapOf(
             11L to TagDeleteImpact(1, 5, listOf("教材")),
             12L to TagDeleteImpact(1, 3, listOf("教材费")),
@@ -503,10 +516,6 @@ class TagManageViewModelTest {
         override suspend fun add(transaction: Transaction): Long = 0L
 
         override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(

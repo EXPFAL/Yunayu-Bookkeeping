@@ -4,11 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
+import com.expfal.yunayu.domain.repository.AccountManagementRepository
 import com.expfal.yunayu.domain.repository.AccountRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,19 +17,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-/** 账户列表行：账户 + 其下交易数（删除影响面提示用）。 */
-data class AccountRow(
-    val account: Account,
-    val transactionCount: Int,
-)
 
 /** 删除目标快照：账户 + 将受影响的交易数与转账数。 */
 data class AccountDeleteTarget(
@@ -40,7 +32,8 @@ data class AccountDeleteTarget(
 /** 账户管理屏 UI 状态快照。 */
 data class AccountManageUiState(
     val loading: Boolean = true,
-    val accounts: List<AccountRow> = emptyList(),
+    val loadFailed: Boolean = false,
+    val accounts: List<AccountWithTransactionCount> = emptyList(),
     val busy: Boolean = false,
     val errorMessage: String? = null,
     val editingAccount: Account? = null,
@@ -66,20 +59,12 @@ sealed interface AccountManageEvent {
 /**
  * 「管理账户」ViewModel：观察账户列表（含每账户交易数），承载增 / 改 / 删。
  *
- * 账户列表观察链以 [AccountRepository.observeAccounts] 为源，[flatMapLatest] 展开为一次
- * [AccountRepository.getTransactionCounts] 批量计数快照；删除确认弹窗仍用
- * [AccountRepository.getDeleteImpact]（含转账数）。异常由 `.catch` 兜底并置 loading=false。
- * 变更动作统一经 `busy` 防重入；新增 / 编辑的重名、非法入参与负期初余额映射到
- * [AccountManageUiState.errorMessage] 内联展示（不崩溃），删除采用「先算影响面、再二次确认」
- * 两段式，成功 / 失败分别发出 [AccountManageEvent.Deleted] / [AccountManageEvent.Failed]。
- * 期初余额保存统一走 [AccountRepository.updateInitialBalance]：编辑在
- * [AccountRepository.renameAccount] 成功后写期初，新增在 [AccountRepository.addAccount]
- * 成功后追加写期初（0 跳过写库）。
+ * [AccountManagementRepository.observeAccountsWithTransactionCounts] 同时提供账户和最新交易数；
+ * 删除确认弹窗仍用 [AccountRepository.getDeleteImpact]（含转账数）。
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AccountManageViewModel @Inject constructor(
-    private val accountRepository: AccountRepository,
+    private val accountRepository: AccountManagementRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AccountManageUiState())
@@ -92,16 +77,29 @@ class AccountManageViewModel @Inject constructor(
     val events: Flow<AccountManageEvent> = _events.asSharedFlow()
 
     init {
+        observeAccounts()
+    }
+
+    /** 仅失败终止后允许重新订阅，连点重试也只启动一次。 */
+    fun retry() {
+        val previous = _uiState.getAndUpdate {
+            if (it.loadFailed) it.copy(loading = true, loadFailed = false) else it
+        }
+        if (previous.loadFailed) observeAccounts()
+    }
+
+    private fun observeAccounts() {
         viewModelScope.launch {
-            observeAccountsWithCounts()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe accounts", throwable)
-                    _uiState.update { it.copy(loading = false) }
-                }
-                .collect { rows ->
+            try {
+                accountRepository.observeAccountsWithTransactionCounts().collect { rows ->
                     _uiState.update { it.copy(loading = false, accounts = rows) }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to observe accounts", e)
+                _uiState.update { it.copy(loading = false, loadFailed = true) }
+            }
         }
     }
 
@@ -214,35 +212,6 @@ class AccountManageViewModel @Inject constructor(
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
-
-    /**
-     * 组装账户观察链：账户列表 → 一次批量取各账户交易数。
-     *
-     * 列表展示仅需交易数，走 [AccountRepository.getTransactionCounts]；删除确认弹窗的转账数
-     * 仍由 [requestDelete] 经 [AccountRepository.getDeleteImpact] 单独计算。
-     */
-    private fun observeAccountsWithCounts(): Flow<List<AccountRow>> =
-        accountRepository.observeAccounts().flatMapLatest { accounts ->
-            if (accounts.isEmpty()) {
-                flowOf(emptyList())
-            } else {
-                flow {
-                    val counts = runCatching { accountRepository.getTransactionCounts() }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                            Log.w(TAG, "Failed to load transaction counts", throwable)
-                        }
-                        .getOrDefault(emptyMap())
-                    val rows = accounts.map { account ->
-                        AccountRow(
-                            account = account,
-                            transactionCount = counts[account.id] ?: 0,
-                        )
-                    }
-                    emit(rows)
-                }
-            }
-        }
 
     /** 变更动作统一失败处理：CancellationException 重抛，其余映射错误文案并复位 busy。 */
     private fun handleActionFailure(throwable: Throwable, logMessage: String) {

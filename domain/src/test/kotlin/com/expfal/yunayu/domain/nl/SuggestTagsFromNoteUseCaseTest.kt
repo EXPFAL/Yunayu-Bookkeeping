@@ -118,6 +118,8 @@ class SuggestTagsFromNoteUseCaseTest {
     }
 
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
+
         var rootTags: List<Tag> = emptyList()
         var childrenByParent: Map<Long, List<Tag>> = emptyMap()
 

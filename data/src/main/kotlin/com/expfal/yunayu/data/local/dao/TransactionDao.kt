@@ -69,12 +69,6 @@ interface TransactionDao {
         @ColumnInfo(name = "cnt") val cnt: Int,
     )
 
-    /** 按账户聚合的交易计数行（不含未指定账户）。 */
-    data class AccountTransactionCountRow(
-        @ColumnInfo(name = "account_id") val accountId: Long,
-        @ColumnInfo(name = "cnt") val cnt: Int,
-    )
-
     @Insert
     suspend fun insert(transaction: TransactionEntity): Long
 
@@ -364,11 +358,4 @@ interface TransactionDao {
     /** 统计挂在一个账户下的交易数（删除影响面提示）。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE account_id = :accountId")
     suspend fun countByAccountId(accountId: Long): Int
-
-    /** 按账户分组统计交易数（账户管理列表）；未指定账户（NULL）不计入。 */
-    @Query(
-        "SELECT account_id AS account_id, COUNT(*) AS cnt FROM transactions " +
-            "WHERE account_id IS NOT NULL GROUP BY account_id",
-    )
-    suspend fun countGroupedByAccountId(): List<AccountTransactionCountRow>
 }

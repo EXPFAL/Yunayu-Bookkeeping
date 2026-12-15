@@ -209,6 +209,7 @@ class FindMergeCandidatesUseCaseTest {
 
     /** [TagRepository] 手写 fake：按 parentId 返回预置子节点，按 tagId 返回影响面。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         val childrenByParent = mutableMapOf<Long?, List<Tag>>()
         val impactByTagId = mutableMapOf<Long, TagDeleteImpact>()

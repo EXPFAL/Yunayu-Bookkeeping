@@ -1,123 +1,118 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" height="96" alt="云娅记账图标" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" height="96" alt="云娅记账" />
 </p>
 
 <h1 align="center">云娅记账</h1>
 
 <p align="center">
   <strong>Yunayu</strong> · 读「云娅」<br />
-  个人独占 · 学生向 Android 原生记账
+  本地优先 · 学生向 · Android 原生记账
 </p>
 
 <p align="center">
-  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><img src="https://img.shields.io/github/v/release/EXPFAL/Yunayu-Bookkeeping?style=flat-square&label=release" alt="Latest release" /></a>
-  <a href="https://developer.android.com/"><img src="https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white&style=flat-square" alt="Android API 26+" /></a>
-  <a href="https://kotlinlang.org/"><img src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white&style=flat-square" alt="Kotlin" /></a>
-  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square" alt="Jetpack Compose" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><img src="https://img.shields.io/github/v/release/EXPFAL/Yunayu-Bookkeeping?style=flat-square&label=最新版" alt="Latest release" /></a>
+  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/EXPFAL/Yunayu-Bookkeeping/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white&style=flat-square" alt="Android API 26+" />
+  <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white&style=flat-square" alt="Kotlin Compose" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT" /></a>
 </p>
 
-## 简介
+<p align="center">
+  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><strong>下载最新 APK</strong></a>
+  ·
+  <a href="#功能">功能</a>
+  ·
+  <a href="#隐私与数据">隐私</a>
+  ·
+  <a href="#快速开始">构建</a>
+</p>
 
-**云娅记账**（英文名 **Yunayu**，读作「云娅」）是一款个人独占、学生向的 Android 原生记账应用，围绕三件事：**财务自律**、**学业生活融合**、**极简高效记录**。
+## 为什么做它
 
-数据全部在本机（Room + DataStore）：无云同步、无多用户。首页 FAB + 自绘数字键盘可 3 秒记一笔；也可输入「昨天图书馆买咖啡 28」由自然语言解析。
+记一笔要快，预算要看得见，学业和生活要能分清楚——而且数据最好不要离开手机。
 
-> 自然语言记账与 AI 报告需自备 OpenAI 兼容 API Key（交易文本会发往该服务）。其余功能**无需联网**。
+**云娅记账**面向个人使用的学生场景：本机 Room + DataStore，无账号、无云同步、无广告。首页 FAB + 自绘数字键盘大约 3 秒记一笔；也可以写「昨天图书馆咖啡 28」，由可选的 OpenAI 兼容 API 解析。
 
-## 1.3.0 亮点
+## 功能
 
-- **记后反馈** — 保存后首页 Snackbar 提示「本周还可花」
-- **首页可点编辑** — 最近记录直达编辑，返回仍回首页
-- **备份更稳** — 偏好与 Room 写入顺序加固、旧备份（db 7–10）可导入、标签拓扑插入
-- **性能** — 首页 Flow 合流、标签/账户计数去 N+1、报告懒启动与详情分块 Lazy、冷启动延后种子任务
-- **Release** — 开启 R8 压缩；收支列表默认「本月」
+| | |
+| --- | --- |
+| **极速记账** | 支出 / 收入 / 转账；高频分类预选；系统键盘弹出时自动收起数字键盘，小屏也能滚到保存 |
+| **自然语言** | 解析时间、金额、标签；可选备注猜分类 |
+| **预算** | 按周初余额分配本周额度；预记下周收支不改本周额度；非「生活费」收入可抵消支出 |
+| **账户** | 微信 / 支付宝 / 银行卡；交易笔数实时刷新；加载失败可重试 |
+| **标签** | 学习 / 社交 / 生活 / 娱乐 + 收入根；拖拽排序不覆盖改名；改名 / 删除会标脏相关报告 |
+| **管理** | 收支与转账默认「本月」，每批 500 条加载更早记录；未分类批量整理 |
+| **报告** | 周报 / 月报、分类下钻、本地洞察；补记旧账后依赖期会标为待更新 |
+| **备份** | JSON 整库导出 / 导入；不含 API Key，恢复不覆盖本机 API 设置 |
+| **订阅** | 周期扣费记一笔；同账期并发只落一笔 |
 
-完整变更见 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases)。
+## 隐私与数据
 
-## 功能特性
+- 账本默认**只存在本机**；备份文件由你自己保管
+- 自然语言记账、备注猜分类、报告深读才需要联网，且需你在「API 设置」填写 Key
+- 备份 JSON **不含** API Key；导入不会改本机 API 配置
 
-- **极速记账** — FAB + 数字键盘；收支分向高频分类预选
-- **自然语言记账** — 解析时间 / 金额 / 标签；未命中则「未分类」
-- **预算与资金** — 按周初余额分配本周额度，预记下周收支不改变本周额度；非「生活费」收入可抵消支出；持有资金含期初
-- **账户与转账** — 预置微信 / 支付宝 / 银行卡；转账不计入预算与报告
-- **学业标签** — 学习 / 社交 / 生活 / 娱乐 + 收入根；拖拽排序、合并整合
-- **管理与整理** — 收支和转账默认显示本月，按每批 500 条加载更早记录；支持筛选、编辑和未分类批量整理
-- **报告** — 周报 / 月报、饼图下钻、本地洞察、周日复盘通知。补记旧账后，引用该笔交易的环比和趋势报告会标为待更新。历史月报按该月实际支出和生成时设置的月预算估算进度，不保存历月预算。
-- **备份** — JSON 整库导出 / 导入（不含 API Key）
-
-## 界面一览
+## 界面
 
 | 界面 | 用途 |
 | --- | --- |
-| 首页 | 预算看板、持有资金、最近记录（可点编辑）、记一笔 |
-| 记一笔 | 手动键盘 / 自动自然语言；支出 · 收入 · 转账 |
+| 首页 | 预算、持有资金、最近记录（可点编辑） |
+| 记一笔 | 手动键盘 / 自然语言；支出 · 收入 · 转账 |
 | 收支管理 | 筛选、编辑、删除、「整理」未分类 |
-| 分析报告 | 周报 / 月报、还可花主轴、分类下钻 |
+| 分析报告 | 周报 / 月报、分类下钻、本地洞察 |
 | 备份与恢复 | 导出 / 导入账本 JSON |
 | 标签 / 账户 / 订阅 / API | 侧栏低频入口 |
 
 ## 技术栈
 
-版本以 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 为唯一来源。
+版本以 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 为准。
 
-| 项 | 内容 |
+| | |
 | --- | --- |
-| 语言 / 构建 | Kotlin · Gradle · AGP |
-| UI | Jetpack Compose · Material 3 |
-| DI / 存储 | Hilt · Room · DataStore |
-| 异步 | Coroutines · Flow · WorkManager |
-| 运行环境 | minSdk 26 · targetSdk 34 · JVM 17 |
+| Kotlin · Jetpack Compose · Material 3 | Hilt · Room · DataStore · WorkManager |
+| minSdk 26 · targetSdk 34 · JVM 17 | `:app` → `:ui` / `:data` → `:domain` |
 
-## 架构
-
-```text
-:app  →  :ui  →  :domain
-         :data →  :domain
-```
-
-- `:domain` 纯 Kotlin，零 Android 依赖
-- 金额以「分」（`Long`）存储；Room 版本化迁移，禁止破坏性迁移
+`:domain` 纯 Kotlin，金额统一用「分」（`Long`）。
 
 ## 快速开始
 
-需要 JDK 17 与 Android SDK 34。
+需要 **JDK 17** 与 **Android SDK 34**。
 
 ```bash
 git clone https://github.com/EXPFAL/Yunayu-Bookkeeping.git
 cd Yunayu-Bookkeeping
 # 根目录 local.properties：sdk.dir=...
 
-./gradlew.bat assembleDebug   # app/build/outputs/apk/debug/
+./gradlew.bat assembleDebug
+# APK：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-可选：应用内「API 设置」填写 Base URL / 模型 / Key，启用自动记与 AI 报告。
+日常使用直接装 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest) 里的 debug 签名包即可（可覆盖更新）。
 
-## 测试门禁
+可选：应用内「API 设置」填写 Base URL / 模型 / Key，启用自动记与 AI 深读。
+
+## 测试
 
 ```bash
-./gradlew.bat test
-./gradlew.bat ktlintCheck
-./gradlew.bat assembleDebug
-./gradlew.bat :data:assembleDebugAndroidTest  # 编译 Room 设备测试，CI 同步检查
-./gradlew.bat :data:connectedDebugAndroidTest # 需连接设备或启动模拟器
+./gradlew.bat test ktlintCheck :app:assembleDebug :data:assembleDebugAndroidTest
+./gradlew.bat :data:connectedDebugAndroidTest   # 需设备或模拟器
 ```
 
 ## 文档
 
 - [`docs/PRD.md`](docs/PRD.md) — 产品需求
-- [`docs/SCAFFOLD.md`](docs/SCAFFOLD.md) — 工程决策留痕（以靠后章节为准）
+- [`docs/SCAFFOLD.md`](docs/SCAFFOLD.md) — 工程决策（以靠后章节为准）
 
-## 不做的事
+## 不做
 
-多成员账本、商户/项目、人情礼簿、多币种、Web/小程序等——专注个人 Android 原生场景。
+多成员账本、商户/项目、人情礼簿、多币种、Web / 小程序——专注个人 Android 原生场景。
 
-## 项目状态
+## 状态
 
 - 当前版本 **1.3.0**（`versionCode` 4）
-- 推送 `v*` tag 时 CI 打 debug 签名 APK 并发布 GitHub Release（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
-- Release 构建已开启 R8；日常分发沿用可覆盖安装的 debug 钥匙
-- 备份不含 API Key，导入不会覆盖本机 API 设置；换机后需重新填写
+- 推送 `v*` tag 时 CI 发布 debug 签名 APK（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
+- Release 构建开启 R8；日常分发沿用可覆盖安装的 debug 钥匙
 
 ## 许可证
 

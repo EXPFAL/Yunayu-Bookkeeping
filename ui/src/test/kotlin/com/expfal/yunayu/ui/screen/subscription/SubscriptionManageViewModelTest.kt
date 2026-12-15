@@ -116,6 +116,7 @@ class SubscriptionManageViewModelTest {
         repo,
         object : TagRepository {
             override fun observeChildren(parentId: Long?) = flowOf(emptyList<Tag>())
+            override fun observeAll() = flowOf(emptyList<Tag>())
             override suspend fun getChildren(parentId: Long?) = emptyList<Tag>()
             override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int) = emptyList<Tag>()
             override suspend fun updateSortOrder(tags: List<Tag>) = Unit

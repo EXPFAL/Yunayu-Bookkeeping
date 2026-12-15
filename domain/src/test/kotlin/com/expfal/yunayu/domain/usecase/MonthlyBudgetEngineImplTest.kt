@@ -390,10 +390,6 @@ class MonthlyBudgetEngineImplTest {
 
         override suspend fun delete(transactionId: Long) = Unit
 
-        override fun observeAll(): Flow<List<Transaction>> = transactions
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
-
         override fun observeExpenseSumBetween(
             startInclusiveMs: Long,
             endExclusiveMs: Long,

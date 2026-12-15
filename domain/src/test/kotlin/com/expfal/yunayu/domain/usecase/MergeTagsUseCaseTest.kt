@@ -71,6 +71,7 @@ class MergeTagsUseCaseTest {
 
     /** [TagRepository] 手写 fake：记录 mergeTags 入参，可配置合并异常。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         val mergeCalls = mutableListOf<Pair<Long, Long>>()
         var mergeError: Throwable? = null
@@ -113,10 +114,6 @@ class MergeTagsUseCaseTest {
         override suspend fun add(transaction: Transaction): Long = 0L
 
         override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(
             startInclusiveMs: Long,
