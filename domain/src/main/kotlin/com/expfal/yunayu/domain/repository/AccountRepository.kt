@@ -51,6 +51,17 @@ interface AccountRepository {
     suspend fun getDeleteImpact(id: Long): AccountDeleteImpact
 
     /**
+     * 一次性获取各账户挂载的交易数（不含转账）。
+     *
+     * 无交易的账户可不出现在结果中（调用方按 0 处理）。默认实现逐账户 [getDeleteImpact]；
+     * 生产实现应覆盖为单次 `GROUP BY account_id` 查询。
+     */
+    suspend fun getTransactionCounts(): Map<Long, Int> =
+        getAccounts().associate { account ->
+            account.id to getDeleteImpact(account.id).affectedTransactionCount
+        }
+
+    /**
      * 删除账户。交易的账户归属由 DB 外键 `ON DELETE SET NULL` 置为「未指定账户」，
      * 不级联删除交易；涉及该账户的转账由外键 `ON DELETE CASCADE` 级联删除。
      */

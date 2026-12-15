@@ -144,11 +144,14 @@ fun TagManageScreen(
     }
     BackHandler(onBack = handleBack)
 
+    val latestErrorMessage = rememberUpdatedState(uiState.errorMessage)
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 TagManageEvent.Deleted -> snackbarHostState.showSnackbar("已删除")
-                TagManageEvent.Failed -> snackbarHostState.showSnackbar("操作失败，请重试")
+                TagManageEvent.Failed -> snackbarHostState.showSnackbar(
+                    latestErrorMessage.value ?: "操作失败，请重试",
+                )
                 is TagManageEvent.Merged -> snackbarHostState.showSnackbar(
                     "已合并：${event.affectedTransactionCount} 条记录并入「${event.keepTagName}」",
                 )

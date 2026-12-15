@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +53,6 @@ import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.tagDisplayName
 import com.expfal.yunayu.ui.util.vibrateSuccess
-
 /**
  * 「记一笔」全屏页面：替代原 ModalBottomSheet 弹层，彻底解决键盘遮挡问题。
  *
@@ -58,17 +60,18 @@ import com.expfal.yunayu.ui.util.vibrateSuccess
  * 键盘弹出时通过 [.imePadding] 标准 insets 链路自适应。
  *
  * @param onBack 返回首页回调（放弃输入或保存成功后触发）
- * @param onSaved 保存成功后回调（触发首页自动滚动）
+ * @param onSaved 保存成功后回调；参数为记后反馈文案，由首页 Snackbar 展示并滚动列表
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickAddScreen(
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (feedbackMessage: String?) -> Unit,
     viewModel: QuickAddViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
     var showTagPicker by remember { mutableStateOf(false) }
 
     // F2 修复：合成期同步一次性重置，避免 LaunchedEffect 首帧后才执行导致闪现陈旧状态
@@ -81,11 +84,16 @@ fun QuickAddScreen(
     LaunchedEffect(viewModel, context) {
         viewModel.events.collect { event ->
             when (event) {
-                QuickAddEvent.Saved -> {
+                is QuickAddEvent.Saved -> {
                     context.vibrateSuccess()
-                    onSaved()
+                    val message = event.weekRemainingCents?.let { remaining ->
+                        "已记下 · 本周还可花 ¥${formatCents(remaining)}"
+                    } ?: "已记下"
+                    onSaved(message)
                 }
-                QuickAddEvent.SaveFailed -> Unit
+                QuickAddEvent.SaveFailed -> {
+                    snackbarHostState.showSnackbar("刚才没记上，再试一次")
+                }
             }
         }
     }
@@ -115,11 +123,13 @@ fun QuickAddScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         QuickAddScreenContent(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             uiState = uiState,
             viewModel = viewModel,
             onShowTagPicker = { showTagPicker = true },

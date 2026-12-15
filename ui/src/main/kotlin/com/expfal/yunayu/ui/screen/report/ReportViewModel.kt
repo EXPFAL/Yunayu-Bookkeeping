@@ -82,11 +82,20 @@ class ReportViewModel @Inject constructor(
     private var observeJob: Job? = null
     private var seriesJob: Job? = null
 
+    /** 是否已启动观察 / 补生成；首页可持有本 VM 但不做报告侧工作。 */
+    private var started: Boolean = false
+
     /** 通知深链：等本周列表到达后再 openDetail。 */
     private var pendingOpenDetailKey: String? = null
 
-    init {
-        observeReports(ReportPeriodType.WEEKLY)
+    /**
+     * 懒启动：仅在进入报告列表/详情（或通知深链）时订阅列表、补生成、观察预算。
+     * 幂等；可从 [ReportScreen] / [ReportDetailScreen] 的 LaunchedEffect 或 [openThisWeekDetail] 调用。
+     */
+    fun ensureStarted() {
+        if (started) return
+        started = true
+        observeReports(_uiState.value.periodType)
         ensureCurrentPeriods()
         refreshDeepReadAvailability()
         observeBudget()
@@ -105,8 +114,12 @@ class ReportViewModel @Inject constructor(
                 seriesLoading = false,
             )
         }
-        observeReports(type)
-        ensureCurrentPeriods()
+        if (!started) {
+            ensureStarted()
+        } else {
+            observeReports(type)
+            ensureCurrentPeriods()
+        }
     }
 
     /**
@@ -114,6 +127,9 @@ class ReportViewModel @Inject constructor(
      * 由列表页导航到 [ReportDetailScreen] 前调用。
      */
     fun openDetail(periodKey: String) {
+        ensureStarted()
+        // 进详情时再查一次，避免用户事后配置 API 后深读按钮仍隐藏
+        refreshDeepReadAvailability()
         val current = _uiState.value
         if (current.selectedPeriodKey == periodKey && current.series != null && !current.seriesLoading) {
             return
@@ -152,6 +168,7 @@ class ReportViewModel @Inject constructor(
 
     /** 通知入口：切到本周并打开今日对应期键详情（列表未就绪则挂起等待）。 */
     fun openThisWeekDetail() {
+        ensureStarted()
         val key = TimeWindows.weekPeriodKey(LocalDate.now())
         pendingOpenDetailKey = key
         if (_uiState.value.periodType != ReportPeriodType.WEEKLY) {

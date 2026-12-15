@@ -62,6 +62,18 @@ interface TransactionDao {
         @ColumnInfo(name = "balance_cents") val balanceCents: Long,
     )
 
+    /** 按标签聚合的交易计数行。 */
+    data class TagTransactionCountRow(
+        @ColumnInfo(name = "tag_id") val tagId: Long,
+        @ColumnInfo(name = "cnt") val cnt: Int,
+    )
+
+    /** 按账户聚合的交易计数行（不含未指定账户）。 */
+    data class AccountTransactionCountRow(
+        @ColumnInfo(name = "account_id") val accountId: Long,
+        @ColumnInfo(name = "cnt") val cnt: Int,
+    )
+
     @Insert
     suspend fun insert(transaction: TransactionEntity): Long
 
@@ -261,6 +273,13 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE tag_id IN (:tagIds)")
     suspend fun countByTagIds(tagIds: List<Long>): Int
 
+    /** 按标签分组统计交易数（合并候选等批量场景）；无交易的 tagId 不出现。 */
+    @Query(
+        "SELECT tag_id AS tag_id, COUNT(*) AS cnt FROM transactions " +
+            "WHERE tag_id IN (:tagIds) GROUP BY tag_id",
+    )
+    suspend fun countGroupedByTagIds(tagIds: List<Long>): List<TagTransactionCountRow>
+
     /** 观察未分类交易数（未挂任何标签），供整理功能入口角标展示。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE tag_id IS NULL")
     fun observeUncategorizedCount(): Flow<Int>
@@ -315,4 +334,11 @@ interface TransactionDao {
     /** 统计挂在一个账户下的交易数（删除影响面提示）。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE account_id = :accountId")
     suspend fun countByAccountId(accountId: Long): Int
+
+    /** 按账户分组统计交易数（账户管理列表）；未指定账户（NULL）不计入。 */
+    @Query(
+        "SELECT account_id AS account_id, COUNT(*) AS cnt FROM transactions " +
+            "WHERE account_id IS NOT NULL GROUP BY account_id",
+    )
+    suspend fun countGroupedByAccountId(): List<AccountTransactionCountRow>
 }

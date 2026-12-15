@@ -66,7 +66,7 @@ data class TransferRow(
 data class TransactionManageUiState(
     val transactions: List<RecentTransaction> = emptyList(),
     val loading: Boolean = true,
-    val timeRange: TimeFilter = TimeFilter.ALL,
+    val timeRange: TimeFilter = TimeFilter.THIS_MONTH,
     val selectedTagIds: Set<Long> = emptySet(),
     val keyword: String = "",
     val accounts: List<Account> = emptyList(),
@@ -121,7 +121,7 @@ class TransactionManageViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TransactionManageUiState())
     val uiState: StateFlow<TransactionManageUiState> = _uiState.asStateFlow()
 
-    private val timeRangeFlow = MutableStateFlow(TimeFilter.ALL)
+    private val timeRangeFlow = MutableStateFlow(TimeFilter.THIS_MONTH)
     private val selectedTagIdsFlow = MutableStateFlow<Set<Long>>(emptySet())
     private val keywordFlow = MutableStateFlow("")
     private val accountFilterFlow = MutableStateFlow<AccountFilter>(AccountFilter.All)

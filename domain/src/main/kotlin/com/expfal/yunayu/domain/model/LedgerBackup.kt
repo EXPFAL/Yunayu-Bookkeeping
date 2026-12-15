@@ -3,7 +3,9 @@ package com.expfal.yunayu.domain.model
 /**
  * 账本备份快照（整库替换用）。不含 API Key。
  *
- * [format] / [formatVersion] / [dbVersion] 用于导入前校验；[dbVersion] 须与当前 Room schema 一致。
+ * [format] / [formatVersion] / [dbVersion] 用于导入前校验。
+ * [dbVersion] 允许 [MIN_SUPPORTED_DB_VERSION]..[CURRENT_DB_VERSION]：旧版备份在字段有默认值时仍可导入；
+ * 高于当前 schema 的版本拒绝，避免静默丢字段。
  */
 data class LedgerBackup(
     val format: String = FORMAT,
@@ -26,6 +28,12 @@ data class LedgerBackup(
 
         /** 与 [com.expfal.yunayu.data.local.YunayuDatabase] version 对齐。 */
         const val CURRENT_DB_VERSION = 10
+
+        /**
+         * 可接受的最旧 Room schema 版本：更早的备份字段集合可能不完整，拒绝导入。
+         * 当前快照模型对缺省字段已有默认值，故 [MIN_SUPPORTED_DB_VERSION]..[CURRENT_DB_VERSION] 可导入。
+         */
+        const val MIN_SUPPORTED_DB_VERSION = 7
     }
 }
 

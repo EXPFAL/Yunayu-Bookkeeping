@@ -50,10 +50,29 @@ class LedgerBackupCodecTest {
     }
 
     @Test
-    fun `import rejects wrong dbVersion`() = runTest {
+    fun `import accepts older supported dbVersion`() = runTest {
         val repo = FakeBackupRepository()
         val useCase = ImportBackupUseCase(repo)
-        val bad = sampleBackup().copy(dbVersion = 9)
+        val older = sampleBackup().copy(dbVersion = LedgerBackup.MIN_SUPPORTED_DB_VERSION)
+        useCase(LedgerBackupCodec.encode(older))
+        assertEquals(1, repo.replaceCount)
+    }
+
+    @Test
+    fun `import rejects future dbVersion`() = runTest {
+        val repo = FakeBackupRepository()
+        val useCase = ImportBackupUseCase(repo)
+        val bad = sampleBackup().copy(dbVersion = LedgerBackup.CURRENT_DB_VERSION + 1)
+        val error = runCatching { useCase(LedgerBackupCodec.encode(bad)) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(0, repo.replaceCount)
+    }
+
+    @Test
+    fun `import rejects too old dbVersion`() = runTest {
+        val repo = FakeBackupRepository()
+        val useCase = ImportBackupUseCase(repo)
+        val bad = sampleBackup().copy(dbVersion = LedgerBackup.MIN_SUPPORTED_DB_VERSION - 1)
         val error = runCatching { useCase(LedgerBackupCodec.encode(bad)) }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
         assertEquals(0, repo.replaceCount)

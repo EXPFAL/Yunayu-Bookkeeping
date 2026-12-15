@@ -90,6 +90,7 @@ fun ReportScreen(
     onSetupBudget: () -> Unit = {},
     viewModel: ReportViewModel = viewModel(),
 ) {
+    LaunchedEffect(Unit) { viewModel.ensureStarted() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
 
@@ -144,6 +145,7 @@ fun ReportDetailScreen(
     onSetupBudget: () -> Unit = {},
     viewModel: ReportViewModel = viewModel(),
 ) {
+    LaunchedEffect(Unit) { viewModel.ensureStarted() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     BackHandler(onBack = onBack)
@@ -182,43 +184,49 @@ fun ReportDetailScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        if (report == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("报告不存在或已切换周期", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item(key = "detail-${report.periodKey}") {
-                    ReportDetail(
-                        report = report,
-                        categoryDetail = uiState.categoryDetail,
-                        series = uiState.series,
-                        seriesLoading = uiState.seriesLoading,
-                        deepReadAvailable = uiState.deepReadAvailable,
-                        deepReading = uiState.deepReading,
-                        budgetCents = uiState.budgetCents,
-                        budgetSnapshot = uiState.budgetSnapshot,
-                        onSelectCategory = viewModel::selectCategoryShare,
-                        onClearCategory = viewModel::clearCategoryDetail,
-                        onDeepRead = { viewModel.deepRead(report) },
-                        onSetupBudget = onSetupBudget,
-                        onDrill = { tagId ->
-                            onDrillToTransactions(report.windowStartMs, report.windowEndMs, tagId)
-                        },
-                    )
+        when {
+            report == null && uiState.loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
                 }
-                item { Spacer(modifier = Modifier.height(24.dp)) }
+            }
+            report == null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("报告不存在或已切换周期", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            else -> {
+                ReportDetailLazyContent(
+                    report = report,
+                    categoryDetail = uiState.categoryDetail,
+                    series = uiState.series,
+                    seriesLoading = uiState.seriesLoading,
+                    deepReadAvailable = uiState.deepReadAvailable,
+                    deepReading = uiState.deepReading,
+                    budgetCents = uiState.budgetCents,
+                    budgetSnapshot = uiState.budgetSnapshot,
+                    onSelectCategory = viewModel::selectCategoryShare,
+                    onClearCategory = viewModel::clearCategoryDetail,
+                    onDeepRead = { viewModel.deepRead(report) },
+                    onSetupBudget = onSetupBudget,
+                    onDrill = { tagId ->
+                        onDrillToTransactions(report.windowStartMs, report.windowEndMs, tagId)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = 24.dp),
+                )
             }
         }
     }
@@ -231,12 +239,12 @@ private fun PeriodTypeToggle(selected: ReportPeriodType, onSelect: (ReportPeriod
         FilterChip(
             selected = selected == ReportPeriodType.WEEKLY,
             onClick = { onSelect(ReportPeriodType.WEEKLY) },
-            label = { Text("本周") },
+            label = { Text("周报") },
         )
         FilterChip(
             selected = selected == ReportPeriodType.MONTHLY,
             onClick = { onSelect(ReportPeriodType.MONTHLY) },
-            label = { Text("月度") },
+            label = { Text("月报") },
         )
     }
 }
@@ -380,10 +388,10 @@ private fun RetryButton(generating: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * 报告详情内容：额度 Hero → 故事 → 建议 → 趋势 / 分类 / 细节 / 深读。
+ * 报告详情：按区块拆成多个 Lazy item，便于滚动回收与局部重组。
  */
 @Composable
-private fun ReportDetail(
+private fun ReportDetailLazyContent(
     report: Report,
     categoryDetail: CategoryDetailUiState?,
     series: ReportSeriesSnapshot?,
@@ -397,6 +405,7 @@ private fun ReportDetail(
     onDeepRead: () -> Unit,
     onSetupBudget: () -> Unit,
     onDrill: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val sharesForChart = remember(report.topCategories, report.expenseCents) {
         buildSharesForChart(report.topCategories, report.expenseCents)
@@ -435,108 +444,145 @@ private fun ReportDetail(
     fun selectIndex(index: Int) {
         selectedIndex = index
         val share = sharesForChart.getOrNull(index) ?: return
-        val isOther = share.tagName == "其他"
-        onSelectCategory(share, isOther)
+        onSelectCategory(share, share.tagName == "其他")
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
+    LazyColumn(
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        AllowanceHero(
-            periodType = report.periodType,
-            periodKey = report.periodKey,
-            budgetCents = budgetCents,
-            snapshot = budgetSnapshot,
-            onSetupBudget = onSetupBudget,
-        )
-
-        storyText?.let { StoryBlock(it) }
-
+        item(key = "hero-${report.periodKey}") {
+            AllowanceHero(
+                periodType = report.periodType,
+                periodKey = report.periodKey,
+                budgetCents = budgetCents,
+                snapshot = budgetSnapshot,
+                onSetupBudget = onSetupBudget,
+            )
+        }
+        if (storyText != null) {
+            item(key = "story-${report.periodKey}") { StoryBlock(storyText) }
+        }
         if (advice.isNotEmpty()) {
-            AdviceSection(title = adviceTitle, advice = advice)
+            item(key = "advice-${report.periodKey}") {
+                AdviceSection(title = adviceTitle, advice = advice)
+            }
         }
-
         if (seriesLoading) {
-            Text(
-                text = "加载趋势…",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        series?.let { snap ->
-            if (snap.points.isNotEmpty()) {
-                SectionCard(title = "近 ${snap.points.size} 期支出") {
-                    ExpenseTrendChart(snap.points)
-                }
-                MomCompareSection(snap.mom, report)
-                CategoryChangeSection(snap.topIncreases, snap.topDecreases)
-            }
-        }
-
-        SectionCard(title = "支出分类占比") {
-            if (report.expenseCents > 0 && sharesForChart.isNotEmpty()) {
-                PieChart(
-                    shares = sharesForChart,
-                    totalCents = report.expenseCents,
-                    selectedIndex = selectedIndex,
-                    onShareSelected = { index -> selectIndex(index) },
-                    onSelectionCleared = {
-                        selectedIndex = null
-                        onClearCategory()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            CategoryShares(
-                shares = sharesForChart,
-                selectedIndex = selectedIndex,
-                onShareClick = { index -> selectIndex(index) },
-            )
-        }
-
-        categoryDetail?.let { detail ->
-            CategoryDetailPanel(
-                detail = detail,
-                onDrill = { onDrill(detail.drillTagId) },
-                onClear = {
-                    selectedIndex = null
-                    onClearCategory()
-                },
-            )
-        }
-
-        if (detailInsights.isNotEmpty()) {
-            TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
-                Text(if (detailsExpanded) "收起细节洞察" else "展开细节洞察（${detailInsights.size}）")
-            }
-            if (detailsExpanded) {
-                detailInsights.forEach { InsightCard(it) }
-            }
-        }
-
-        report.analysisText?.takeIf { it.isNotBlank() }?.let { text ->
-            SectionCard(title = "深度解读") {
+            item(key = "series-loading-${report.periodKey}") {
                 Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "加载趋势…",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        if (deepReadAvailable) {
-            Button(
-                onClick = onDeepRead,
-                enabled = !deepReading,
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                if (deepReading) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(if (report.analysisText.isNullOrBlank()) "深度解读" else "重新解读")
+        val snap = series
+        if (snap != null && snap.points.isNotEmpty()) {
+            item(key = "trend-${report.periodKey}") {
+                SectionCard(title = "近 ${snap.points.size} 期支出") {
+                    ExpenseTrendChart(snap.points)
                 }
             }
+            item(key = "mom-${report.periodKey}") {
+                MomCompareSection(snap.mom, report)
+            }
+            item(key = "cat-change-${report.periodKey}") {
+                CategoryChangeSection(snap.topIncreases, snap.topDecreases)
+            }
+        }
+        item(key = "pie-${report.periodKey}") {
+            SectionCard(title = "支出分类占比") {
+                if (report.expenseCents > 0 && sharesForChart.isNotEmpty()) {
+                    PieChart(
+                        shares = sharesForChart,
+                        totalCents = report.expenseCents,
+                        selectedIndex = selectedIndex,
+                        onShareSelected = { selectIndex(it) },
+                        onSelectionCleared = {
+                            selectedIndex = null
+                            onClearCategory()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                CategoryShares(
+                    shares = sharesForChart,
+                    selectedIndex = selectedIndex,
+                    onShareClick = { selectIndex(it) },
+                )
+            }
+        }
+        if (categoryDetail != null) {
+            item(key = "cat-detail-${report.periodKey}") {
+                CategoryDetailPanel(
+                    detail = categoryDetail,
+                    onDrill = { onDrill(categoryDetail.drillTagId) },
+                    onClear = {
+                        selectedIndex = null
+                        onClearCategory()
+                    },
+                )
+            }
+        }
+        if (detailInsights.isNotEmpty()) {
+            item(key = "insights-toggle-${report.periodKey}") {
+                TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
+                    Text(
+                        if (detailsExpanded) {
+                            "收起细节洞察"
+                        } else {
+                            "展开细节洞察（${detailInsights.size}）"
+                        },
+                    )
+                }
+            }
+            if (detailsExpanded) {
+                items(
+                    items = detailInsights,
+                    key = { "insight-${report.periodKey}-${it.title}-${it.detail.take(24)}" },
+                ) { insight ->
+                    InsightCard(insight)
+                }
+            }
+        }
+        val analysis = report.analysisText?.takeIf { it.isNotBlank() }
+        if (analysis != null) {
+            item(key = "deep-text-${report.periodKey}") {
+                SectionCard(title = "深度解读") {
+                    Text(
+                        text = analysis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (deepReadAvailable) {
+            item(key = "deep-btn-${report.periodKey}") {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = onDeepRead, enabled = !deepReading) {
+                        if (deepReading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Text(
+                                if (report.analysisText.isNullOrBlank()) {
+                                    "深度解读"
+                                } else {
+                                    "重新解读"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "bottom-space-${report.periodKey}") {
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

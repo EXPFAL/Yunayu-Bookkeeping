@@ -30,6 +30,9 @@ class TagRepositoryImpl @Inject constructor(
     override suspend fun getChildren(parentId: Long?): List<Tag> =
         tagDao.getChildren(parentId).map { it.toDomain() }
 
+    override suspend fun getAll(): List<Tag> =
+        tagDao.getAll().map { it.toDomain() }
+
     override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int): List<Tag> =
         transactionDao.getRecentFrequentTags(sinceEpochMillis, type.name, limit).map { it.tag.toDomain() }
 
@@ -123,6 +126,13 @@ class TagRepositoryImpl @Inject constructor(
             affectedTransactionCount = affected,
             subtreeNames = visited.map { byId.getValue(it).name },
         )
+    }
+
+    override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> {
+        if (tagIds.isEmpty()) return emptyMap()
+        val ids = tagIds.distinct()
+        val counted = transactionDao.countGroupedByTagIds(ids).associate { it.tagId to it.cnt }
+        return ids.associateWith { counted[it] ?: 0 }
     }
 
     override suspend fun deleteTag(tagId: Long) {

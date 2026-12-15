@@ -4,7 +4,6 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.Account
-import com.expfal.yunayu.domain.model.AccountDeleteImpact
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
 import com.expfal.yunayu.domain.repository.AccountRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -67,13 +66,14 @@ sealed interface AccountManageEvent {
 /**
  * 「管理账户」ViewModel：观察账户列表（含每账户交易数），承载增 / 改 / 删。
  *
- * 账户列表观察链以 [AccountRepository.observeAccounts] 为源，[flatMapLatest] 展开为逐账户
- * [AccountRepository.getDeleteImpact]（删除影响面即交易数，账户数少，取最小实现）的计数快照，
- * 异常由 `.catch` 兜底并置 loading=false。变更动作统一经 `busy` 防重入；新增 / 编辑的重名、
- * 非法入参与负期初余额映射到 [AccountManageUiState.errorMessage] 内联展示（不崩溃），删除采用
- * 「先算影响面、再二次确认」两段式，成功 / 失败分别发出 [AccountManageEvent.Deleted] /
- * [AccountManageEvent.Failed]。期初余额保存统一走 [AccountRepository.updateInitialBalance]：
- * 编辑在 [AccountRepository.renameAccount] 成功后写期初，新增在 [AccountRepository.addAccount]
+ * 账户列表观察链以 [AccountRepository.observeAccounts] 为源，[flatMapLatest] 展开为一次
+ * [AccountRepository.getTransactionCounts] 批量计数快照；删除确认弹窗仍用
+ * [AccountRepository.getDeleteImpact]（含转账数）。异常由 `.catch` 兜底并置 loading=false。
+ * 变更动作统一经 `busy` 防重入；新增 / 编辑的重名、非法入参与负期初余额映射到
+ * [AccountManageUiState.errorMessage] 内联展示（不崩溃），删除采用「先算影响面、再二次确认」
+ * 两段式，成功 / 失败分别发出 [AccountManageEvent.Deleted] / [AccountManageEvent.Failed]。
+ * 期初余额保存统一走 [AccountRepository.updateInitialBalance]：编辑在
+ * [AccountRepository.renameAccount] 成功后写期初，新增在 [AccountRepository.addAccount]
  * 成功后追加写期初（0 跳过写库）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -216,10 +216,10 @@ class AccountManageViewModel @Inject constructor(
     }
 
     /**
-     * 组装账户观察链：账户列表 → 逐账户取删除影响面（交易数）。
+     * 组装账户观察链：账户列表 → 一次批量取各账户交易数。
      *
-     * 最小实现说明：账户数通常很少，直接逐账户调 [AccountRepository.getDeleteImpact]
-     * （内部为单条 COUNT 查询）即可得到「名称 + 交易数」行；计数随账户列表重发射刷新。
+     * 列表展示仅需交易数，走 [AccountRepository.getTransactionCounts]；删除确认弹窗的转账数
+     * 仍由 [requestDelete] 经 [AccountRepository.getDeleteImpact] 单独计算。
      */
     private fun observeAccountsWithCounts(): Flow<List<AccountRow>> =
         accountRepository.observeAccounts().flatMapLatest { accounts ->
@@ -227,15 +227,17 @@ class AccountManageViewModel @Inject constructor(
                 flowOf(emptyList())
             } else {
                 flow {
+                    val counts = runCatching { accountRepository.getTransactionCounts() }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            Log.w(TAG, "Failed to load transaction counts", throwable)
+                        }
+                        .getOrDefault(emptyMap())
                     val rows = accounts.map { account ->
-                        val count = runCatching { accountRepository.getDeleteImpact(account.id) }
-                            .onFailure { throwable ->
-                                if (throwable is CancellationException) throw throwable
-                                Log.w(TAG, "Failed to load transaction count for account ${account.id}", throwable)
-                            }
-                            .getOrDefault(AccountDeleteImpact(0))
-                            .affectedTransactionCount
-                        AccountRow(account = account, transactionCount = count)
+                        AccountRow(
+                            account = account,
+                            transactionCount = counts[account.id] ?: 0,
+                        )
                     }
                     emit(rows)
                 }

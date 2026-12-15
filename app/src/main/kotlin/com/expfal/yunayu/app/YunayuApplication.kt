@@ -12,6 +12,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import javax.inject.Inject
@@ -39,12 +40,16 @@ class YunayuApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 轻量校验可立即跑；报告补生成与种子写入延后，降低冷启动尖峰抢首帧
         verifyDatabase()
-        ensureReports()
-        ensureIncomeTags()
-        ensureExpenseTags()
-        ensureAccounts()
         WeeklyReportNotifyWorker.schedule(this)
+        applicationScope.launch {
+            delay(COLD_START_DEFER_MS)
+            ensureIncomeTags()
+            ensureExpenseTags()
+            ensureAccounts()
+            ensureReports()
+        }
     }
 
     /** 查询种子化根标签，经 Logcat（tag: YunayuDB）确认 Room 初始化成功。 */
@@ -101,5 +106,8 @@ class YunayuApplication : Application() {
         private const val INCOME_TAGS_TAG = "YunayuIncomeTags"
         private const val EXPENSE_TAGS_TAG = "YunayuExpenseTags"
         private const val ACCOUNTS_TAG = "YunayuAccounts"
+
+        /** 首帧后再跑重任务的缓冲（毫秒）。 */
+        private const val COLD_START_DEFER_MS = 400L
     }
 }

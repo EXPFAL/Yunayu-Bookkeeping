@@ -1,5 +1,6 @@
 package com.expfal.yunayu.ui.component
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,17 +23,22 @@ import com.expfal.yunayu.ui.util.formatTime
  * 金额口径：收入「+金额」以 [MaterialTheme.colorScheme.primary] 展示，支出「-金额」以常规色
  * 展示；账户紧随时间之后（未指定账户显示「未指定」）；备注仅在非空且非空白时渲染
  * （最多两行、超出省略）。[trailing] 非空时在金额之后渲染，供删除按钮等插槽扩展使用。
+ * [onClick] 非空时整行可点（首页最近记录进入编辑等）。
  */
 @Composable
 fun TransactionRow(
     transaction: RecentTransaction,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val isIncome = transaction.type == TransactionType.INCOME
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 8.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(transaction.tagName ?: "未分类", style = MaterialTheme.typography.bodyMedium)

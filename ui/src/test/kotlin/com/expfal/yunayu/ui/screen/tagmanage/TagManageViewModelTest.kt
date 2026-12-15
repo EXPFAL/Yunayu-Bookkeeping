@@ -178,6 +178,11 @@ class TagManageViewModelTest {
         val viewModel = viewModel(repo)
         runCurrent()
 
+        val events = mutableListOf<TagManageEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect { events.add(it) }
+        }
+
         val original = viewModel.uiState.value.childrenByRoot.getValue(1L)
         val gate = CompletableDeferred<Unit>()
         repo.sortGate = gate
@@ -192,6 +197,7 @@ class TagManageViewModelTest {
 
         assertEquals(original, viewModel.uiState.value.childrenByRoot.getValue(1L))
         assertEquals("排序保存失败", viewModel.uiState.value.errorMessage)
+        assertEquals(listOf(TagManageEvent.Failed), events)
     }
 
     @Test

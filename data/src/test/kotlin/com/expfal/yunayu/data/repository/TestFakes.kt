@@ -274,6 +274,14 @@ class FakeTransactionDao : TransactionDao {
         return countByTagIdsResult
     }
 
+    var countGroupedByTagIdsResult: List<TransactionDao.TagTransactionCountRow> = emptyList()
+    val countGroupedByTagIdsCalls = mutableListOf<List<Long>>()
+
+    override suspend fun countGroupedByTagIds(tagIds: List<Long>): List<TransactionDao.TagTransactionCountRow> {
+        countGroupedByTagIdsCalls += tagIds
+        return countGroupedByTagIdsResult
+    }
+
     var uncategorizedCountFlow: Flow<Int> = flowOf(0)
     var uncategorizedRows: List<TransactionDao.RecentTransactionRow> = emptyList()
     val updateTagIdsCalls = mutableListOf<Pair<List<Long>, Long>>()
@@ -317,6 +325,14 @@ class FakeTransactionDao : TransactionDao {
     override suspend fun countByAccountId(accountId: Long): Int {
         countByAccountIdCalls += accountId
         return countByAccountIdResult
+    }
+
+    var countGroupedByAccountIdResult: List<TransactionDao.AccountTransactionCountRow> = emptyList()
+    val countGroupedByAccountIdCalls = mutableListOf<Unit>()
+
+    override suspend fun countGroupedByAccountId(): List<TransactionDao.AccountTransactionCountRow> {
+        countGroupedByAccountIdCalls += Unit
+        return countGroupedByAccountIdResult
     }
 }
 

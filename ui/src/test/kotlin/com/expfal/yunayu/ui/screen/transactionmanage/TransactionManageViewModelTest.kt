@@ -52,15 +52,19 @@ class TransactionManageViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
-    fun `initial state uses ALL with unbounded window and blank keyword normalized to null`() = runTest {
+    fun `initial state uses THIS_MONTH with month window and blank keyword normalized to null`() = runTest {
         val txRepo = FakeTransactionRepository()
         val vm = viewModel(txRepo)
 
         settle()
 
-        assertEquals(TimeFilter.ALL, vm.uiState.value.timeRange)
+        assertEquals(TimeFilter.THIS_MONTH, vm.uiState.value.timeRange)
         assertFalse(vm.uiState.value.loading)
-        assertEquals(listOf(FilterArgs(null, null, emptyList(), null, AccountFilter.All)), txRepo.observeFilteredCalls)
+        val expectedStart = TimeWindows.monthStartMillis(LocalDate.now())
+        assertEquals(
+            listOf(FilterArgs(expectedStart, null, emptyList(), null, AccountFilter.All)),
+            txRepo.observeFilteredCalls,
+        )
     }
 
     @Test
