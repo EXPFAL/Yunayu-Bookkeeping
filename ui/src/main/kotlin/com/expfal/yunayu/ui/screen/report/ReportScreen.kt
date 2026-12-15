@@ -596,7 +596,6 @@ private fun AllowanceHero(
     snapshot: MonthlyBudgetSnapshot?,
     onSetupBudget: () -> Unit,
 ) {
-    val hasBudget = budgetCents > 0L && snapshot != null
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
@@ -610,8 +609,7 @@ private fun AllowanceHero(
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            val snap = snapshot
-            if (!hasBudget || snap == null) {
+            if (budgetCents <= 0L || snapshot == null) {
                 Text(
                     text = ReportAllowanceCopy.statusLine(false, null),
                     style = MaterialTheme.typography.titleMedium,
@@ -619,6 +617,7 @@ private fun AllowanceHero(
                 TextButton(onClick = onSetupBudget) { Text("去设置") }
                 return@Column
             }
+            val snap = snapshot
             val primaryLabel = if (periodType == ReportPeriodType.MONTHLY) {
                 "本月还可花"
             } else {

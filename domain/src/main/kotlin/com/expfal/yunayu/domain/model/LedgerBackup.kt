@@ -6,6 +6,10 @@ package com.expfal.yunayu.domain.model
  * [format] / [formatVersion] / [dbVersion] 用于导入前校验。
  * [dbVersion] 允许 [MIN_SUPPORTED_DB_VERSION]..[CURRENT_DB_VERSION]：旧版备份在字段有默认值时仍可导入；
  * 高于当前 schema 的版本拒绝，避免静默丢字段。
+ *
+ * 编解码缺省语义（见 [com.expfal.yunayu.domain.backup.LedgerBackupCodec]）：
+ * JSON 缺 `monthlyBudgetCents` → `0`；缺 `lastUsedAccountId` → `null`；
+ * 缺 `subscriptionReminderKeys` → 空集。与 Room 表字段齐全的旧备份一并接受。
  */
 data class LedgerBackup(
     val format: String = FORMAT,

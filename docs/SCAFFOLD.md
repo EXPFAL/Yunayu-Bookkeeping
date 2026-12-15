@@ -965,7 +965,7 @@ interface SemesterBudgetEngine {
 
 ### 24.4 自动滚动技术决策
 
-- **HomeViewModel 事件机制**：`sealed interface HomeEvent { data object Saved }` + `Channel(BUFFERED)` + `receiveAsFlow()`。
+- **HomeViewModel 事件机制**：`sealed interface HomeEvent { data class Saved(val feedbackMessage: String? = null) }` + `Channel(BUFFERED)` + `receiveAsFlow()`；记后反馈文案由首页 Snackbar 展示。
 - **HomeScreen 收集**：`LaunchedEffect` 收集 events，Saved → `listState.animateScrollToItem(0)`。
 - **触发时机**：仅新增记账触发（`homeViewModel.notifySaved()`），编辑弹层不触发。
 - **状态传递**：`listState` 从 HomeScreen 传递给 `RecentTransactionsCard`，保持 LazyColumn 状态一致性。

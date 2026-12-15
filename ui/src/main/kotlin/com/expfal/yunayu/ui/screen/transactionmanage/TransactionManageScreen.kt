@@ -502,7 +502,7 @@ private fun ManageTabRow(
     }
 }
 
-/** 转账列表：行尾删除入口；转账不支持编辑（本期不做）。 */
+/** 转账列表：行点击编辑、行尾删除。 */
 @Composable
 private fun TransferList(
     transfers: List<TransferRow>,

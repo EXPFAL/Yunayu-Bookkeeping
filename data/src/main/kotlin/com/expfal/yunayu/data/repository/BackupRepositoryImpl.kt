@@ -1,5 +1,6 @@
 package com.expfal.yunayu.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.expfal.yunayu.data.local.YunayuDatabase
 import com.expfal.yunayu.data.local.dao.AccountDao
@@ -68,7 +69,8 @@ class BackupRepositoryImpl @Inject constructor(
 
     override suspend fun replaceWithSnapshot(backup: LedgerBackup) {
         // DataStore 与 Room 无法共事务：先快照旧偏好 → 写新偏好 → 再替换 Room；
-        // Room 失败则尝试恢复旧偏好，避免「库已换、偏好仍旧」或「偏好已新、库未换」半状态中的后者可回滚。
+        // Room 失败则恢复旧偏好。崩溃窗口（偏好已新、Room 未完成）仍可能留下 prefs≠库，
+        // 属跨存储固有限制；回滚失败会打日志并以 suppressed 挂到原异常上再抛出。
         val oldBudget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
         val oldLastUsedAccountId = accountRepository.observeLastUsedAccountId().first()
         val oldReminderKeys = notificationPreferencesRepository.getSubscriptionReminderKeys()
@@ -109,6 +111,9 @@ class BackupRepositoryImpl @Inject constructor(
                 monthlyBudgetRepository.saveMonthlyBudgetCents(oldBudget)
                 accountRepository.saveLastUsedAccountId(oldLastUsedAccountId)
                 notificationPreferencesRepository.replaceSubscriptionReminderKeys(oldReminderKeys)
+            }.onFailure { rollbackError ->
+                Log.e(TAG, "Failed to roll back prefs after Room replace failure", rollbackError)
+                error.addSuppressed(rollbackError)
             }
             throw error
         }
@@ -278,4 +283,8 @@ class BackupRepositoryImpl @Inject constructor(
         generatedAt = generatedAt,
         localInsights = localInsights,
     )
+
+    private companion object {
+        const val TAG = "BackupRepository"
+    }
 }

@@ -37,9 +37,7 @@ class ReportRepositoryImpl @Inject constructor(
     }
 
     override suspend fun invalidateWhereAnyWindowContains(epochs: Collection<Long>) {
-        for (epoch in epochs.distinct()) {
-            reportDao.invalidateWhereWindowContains(epoch)
-        }
+        reportDao.invalidateWhereAnyWindowContains(epochs.distinct())
     }
 
     private fun ReportEntity.toDomain(): Report = Report(

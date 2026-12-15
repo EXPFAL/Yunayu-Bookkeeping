@@ -414,6 +414,14 @@ class TagManageViewModelTest {
         override suspend fun getChildren(parentId: Long?): List<Tag> =
             if (parentId == null) lookupRoots else lookupChildren[parentId] ?: emptyList()
 
+        override suspend fun getAll(): List<Tag> =
+            (lookupRoots + lookupChildren.values.flatten()).distinctBy { it.id }
+
+        override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> =
+            tagIds.associateWith { id ->
+                (impactByTagId[id] ?: impactResult).affectedTransactionCount
+            }
+
         override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int): List<Tag> = emptyList()
 
         override suspend fun updateSortOrder(tags: List<Tag>) {

@@ -97,6 +97,7 @@ class HomeViewModel @Inject constructor(
     /**
      * 失败时发射 [fallback] 后 [awaitCancellation]，保持 Flow 不结束，
      * 以免 [combine] 因单路上游完成而整体停止。
+     * 该路在 ViewModel 存活期内不再重订阅；需进程重建或重新进入首页才会恢复。
      */
     private fun <T> Flow<T>.catchToFallback(fallback: T, errorMessage: String): Flow<T> =
         catch { throwable ->

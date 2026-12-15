@@ -40,6 +40,28 @@ class LedgerBackupCodecTest {
     }
 
     @Test
+    fun `decode missing prefs fields defaults budget zero and empty reminders`() {
+        val json = """
+            {
+              "format":"yunayu-backup",
+              "formatVersion":1,
+              "dbVersion":7,
+              "exportedAt":1,
+              "accounts":[],
+              "tags":[],
+              "transactions":[],
+              "transfers":[],
+              "subscriptions":[],
+              "reports":[]
+            }
+        """.trimIndent()
+        val decoded = LedgerBackupCodec.decode(json)
+        assertEquals(0L, decoded.monthlyBudgetCents)
+        assertEquals(null, decoded.lastUsedAccountId)
+        assertTrue(decoded.subscriptionReminderKeys.isEmpty())
+    }
+
+    @Test
     fun `import rejects wrong format`() = runTest {
         val repo = FakeBackupRepository()
         val useCase = ImportBackupUseCase(repo)

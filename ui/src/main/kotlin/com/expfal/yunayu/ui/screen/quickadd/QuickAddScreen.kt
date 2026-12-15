@@ -48,6 +48,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.ui.component.AccountChipsRow
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.parseAmountToCents
@@ -691,36 +692,6 @@ private fun TagPickerSheet(
                 modifier = Modifier.padding(bottom = 28.dp),
             )
         }
-    }
-}
-
-/** 账户选择横向 chips：各账户在前，「未指定」固定末位，单选互斥。 */
-@Composable
-private fun AccountChipsRow(
-    accounts: List<Account>,
-    selectedAccountId: Long?,
-    onSelect: (Long?) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (accounts.isEmpty()) return
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        accounts.forEach { account ->
-            FilterChip(
-                selected = selectedAccountId == account.id,
-                onClick = { onSelect(account.id) },
-                label = { Text(account.name) },
-            )
-        }
-        FilterChip(
-            selected = selectedAccountId == null,
-            onClick = { onSelect(null) },
-            label = { Text("未指定") },
-        )
     }
 }
 

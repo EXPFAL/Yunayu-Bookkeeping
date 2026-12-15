@@ -50,7 +50,7 @@ import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
 import com.expfal.yunayu.domain.model.displayLabel
 import com.expfal.yunayu.domain.model.initialBillingStartAt
 import com.expfal.yunayu.domain.model.monthlyAmortizedCents
-import com.expfal.yunayu.ui.screen.transactionmanage.EditAccountChipsRow
+import com.expfal.yunayu.ui.component.AccountChipsRow
 import com.expfal.yunayu.ui.util.centsToInitialBalanceText
 import com.expfal.yunayu.ui.util.filterBudgetInput
 import com.expfal.yunayu.ui.util.formatCents
@@ -217,7 +217,7 @@ private fun SubscriptionContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(4.dp))
-                    EditAccountChipsRow(
+                    AccountChipsRow(
                         accounts = uiState.accounts,
                         selectedAccountId = uiState.selectedAccountId,
                         onSelect = onSelectAccount,
