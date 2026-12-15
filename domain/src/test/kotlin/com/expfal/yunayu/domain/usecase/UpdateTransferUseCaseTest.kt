@@ -74,6 +74,12 @@ class UpdateTransferUseCaseTest {
 
         override fun observeTransfers(): Flow<List<Transfer>> = flowOf(emptyList())
 
+        override fun observeFiltered(
+            startInclusiveMs: Long?,
+            endExclusiveMs: Long?,
+            limit: Int,
+        ): Flow<List<Transfer>> = flowOf(emptyList())
+
         override suspend fun getById(id: Long): Transfer? = null
 
         override suspend fun insertTransfer(transfer: Transfer): Long = 0L

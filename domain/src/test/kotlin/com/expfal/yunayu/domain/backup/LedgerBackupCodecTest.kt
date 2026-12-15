@@ -1,8 +1,11 @@
 package com.expfal.yunayu.domain.backup
 
 import com.expfal.yunayu.domain.model.BackupAccount
+import com.expfal.yunayu.domain.model.BackupReport
+import com.expfal.yunayu.domain.model.BackupSubscription
 import com.expfal.yunayu.domain.model.BackupTag
 import com.expfal.yunayu.domain.model.BackupTransaction
+import com.expfal.yunayu.domain.model.BackupTransfer
 import com.expfal.yunayu.domain.model.LedgerBackup
 import com.expfal.yunayu.domain.repository.BackupRepository
 import com.expfal.yunayu.domain.usecase.ExportBackupUseCase
@@ -11,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 
 class LedgerBackupCodecTest {
 
@@ -20,15 +24,90 @@ class LedgerBackupCodecTest {
         val json = LedgerBackupCodec.encode(original)
         assertTrue(!json.contains("apiKey", ignoreCase = true))
         val decoded = LedgerBackupCodec.decode(json)
-        assertEquals(original.format, decoded.format)
-        assertEquals(original.formatVersion, decoded.formatVersion)
-        assertEquals(original.dbVersion, decoded.dbVersion)
-        assertEquals(original.accounts, decoded.accounts)
-        assertEquals(original.tags, decoded.tags)
-        assertEquals(original.transactions, decoded.transactions)
-        assertEquals(original.monthlyBudgetCents, decoded.monthlyBudgetCents)
-        assertEquals(original.lastUsedAccountId, decoded.lastUsedAccountId)
-        assertEquals(original.subscriptionReminderKeys, decoded.subscriptionReminderKeys)
+        assertEquals(original, decoded)
+    }
+
+    @Test
+    fun `integers outside double precision and escaped notes survive a round trip`() {
+        val backup = sampleBackup()
+        val original = backup.copy(
+            accounts = listOf(backup.accounts.single().copy(initialBalanceCents = Long.MIN_VALUE)),
+            transactions = listOf(
+                backup.transactions.single().copy(
+                    id = 9_007_199_254_740_993L,
+                    amountCents = Long.MAX_VALUE - 1,
+                    note = "书📚\n\"\t\\\u0000",
+                ),
+            ),
+        )
+        assertEquals(original, LedgerBackupCodec.decode(LedgerBackupCodec.encode(original)))
+    }
+
+    @Test
+    fun `stream roundtrip restores all six tables with parents before children`() = runTest {
+        val sample = sampleBackup()
+        val original = sample.copy(
+            accounts = sample.accounts + BackupAccount(2L, "现金", 2L, -50L),
+            tags = sample.tags.reversed(),
+            transactions = List(2_000) { sample.transactions.single().copy(id = it + 1L, note = "书📚\n$it") },
+            transfers = listOf(BackupTransfer(1L, 1L, 2L, 500L, null, 2L, 3L)),
+            subscriptions = listOf(
+                BackupSubscription(1L, "会员", 250L, "YEARLY", null, false, 1L, 2L, null, 1L, 2L),
+            ),
+            reports = listOf(
+                BackupReport(
+                    1L, "MONTHLY", "2026-01", 1L, 2L, 100L, 20L, "j1:[]", 0L, 0L,
+                    "复盘", "SUCCESS", "local", "2", 10L, "j1:[]",
+                ),
+            ),
+        )
+        val bytes = ByteArrayOutputStream()
+        val export = ExportBackupUseCase(FakeBackupRepository(original))
+        export { bytes }
+        val target = FakeBackupRepository()
+        ImportBackupUseCase(target)(bytes.toByteArray().inputStream())
+        assertEquals(original.copy(tags = sample.tags), target.restored)
+    }
+
+    @Test
+    fun `malformed backups cannot replace the ledger`() = runTest {
+        val repo = FakeBackupRepository()
+        val restore = ImportBackupUseCase(repo)
+        val json = LedgerBackupCodec.encode(sampleBackup())
+        val corrupt = listOf(
+            json.replace("\"transactions\"", "\"lostTransactions\""),
+            json.replace("\"accounts\":", "\"accounts\":null,\"other\":"),
+            json.replace("\"reports\":[]", "\"reports\":{}"),
+            json.replace("\"subscriptions\":[],", ""),
+            json.replace("\"transfers\":[]", "\"transfers\":[],\"transfers\":[]"),
+            json.replace("\"dbVersion\":10", "\"dbVersion\":4294967306"),
+            json.replace("\"amountCents\":500", "\"amountCents\":500.5"),
+            json.replace("\"amountCents\":500", "\"amountCents\":9223372036854775808"),
+            json.replace("\"initialBalanceCents\":100", "\"initialBalanceCents\":\"100\""),
+            json.replace("EXPENSE", "UNSUPPORTED"),
+            json.replace("\"amountCents\":500", "\"amountCents\":0"),
+            json.replace("\"occurredAt\":2,", ""),
+            json.replace("\"parentId\":null", "\"parentId\":11"),
+            json.replace("\"parentId\":10", "\"parentId\":999"),
+            json.replace("\"id\":11", "\"id\":10"),
+            json.replace("\"tagId\":11", "\"tagId\":999"),
+            json.replace("\"accountId\":1", "\"accountId\":999"),
+            json.replace("[\"k1\"]", "[null]"),
+            json + "!",
+        )
+        for ((index, input) in corrupt.withIndex()) {
+            val failure = runCatching { restore(input) }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException, "case $index: $failure")
+        }
+        assertEquals(0, repo.replaceCount)
+    }
+
+    @Test
+    fun `v7 can omit the subscriptions table`() = runTest {
+        val repo = FakeBackupRepository()
+        val json = LedgerBackupCodec.encode(sampleBackup().copy(dbVersion = 7))
+        ImportBackupUseCase(repo)(json.replace("\"subscriptions\":[],", ""))
+        assertEquals(1, repo.replaceCount)
     }
 
     @Test
@@ -104,8 +183,13 @@ class LedgerBackupCodecTest {
     fun `export use case returns codec json`() = runTest {
         val snap = sampleBackup()
         val repo = FakeBackupRepository(snap)
-        val json = ExportBackupUseCase(repo)()
-        assertEquals(snap.accounts, LedgerBackupCodec.decode(json).accounts)
+        val file = kotlin.io.path.createTempFile("yunayu-export", ".json").toFile()
+        try {
+            ExportBackupUseCase(repo)(file)
+            assertEquals(snap.accounts, LedgerBackupCodec.decode(file.readText()).accounts)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
@@ -153,10 +237,13 @@ class LedgerBackupCodecTest {
     ) : BackupRepository {
         var replaceCount = 0
             private set
+        var restored: LedgerBackup? = null
+            private set
 
         override suspend fun loadSnapshot(): LedgerBackup = snapshot
 
         override suspend fun replaceWithSnapshot(backup: LedgerBackup) {
+            restored = backup
             replaceCount++
         }
     }

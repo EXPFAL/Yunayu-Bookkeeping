@@ -1,10 +1,12 @@
 package com.expfal.yunayu.domain.report
 
+import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.report.model.CategoryShare
 import com.expfal.yunayu.domain.report.model.LocalInsight
 import com.expfal.yunayu.domain.report.model.LocalInsightKind
 import com.expfal.yunayu.domain.report.model.Report
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
+import com.expfal.yunayu.domain.report.model.ReportSeriesSnapshot
 import com.expfal.yunayu.domain.report.model.ReportStatus
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.repository.ReportRepository
@@ -29,6 +31,7 @@ class GenerateReportUseCase(
 
     /**
      * 生成并持久化报告；[prevWindowStartMs]/[prevWindowEndMs] 为环比基期窗口（半开区间）。
+     * 返回本次评分使用的趋势，供已打开的详情直接刷新。
      */
     suspend operator fun invoke(
         periodType: ReportPeriodType,
@@ -38,23 +41,35 @@ class GenerateReportUseCase(
         prevWindowStartMs: Long,
         prevWindowEndMs: Long,
         generatedAtMs: Long = System.currentTimeMillis(),
-    ) {
-        val totals = transactionRepository.getWindowTotals(windowStartMs, windowEndMs)
-        val prevTotals = transactionRepository.getWindowTotals(prevWindowStartMs, prevWindowEndMs)
-        val topCategories = buildTopCategories(windowStartMs, windowEndMs, totals.expenseCents)
+    ): ReportSeriesSnapshot {
+        val queries = ReportWindowQueries(transactionRepository)
+        val totals = queries.totals(windowStartMs, windowEndMs)
+        val prevTotals = queries.totals(prevWindowStartMs, prevWindowEndMs)
+        val topCategories = buildTopCategories(queries.expenses(windowStartMs, windowEndMs), totals.expenseCents)
         val uncategorizedCount =
             transactionRepository.countUncategorizedBetween(windowStartMs, windowEndMs)
         val largeTxn = transactionRepository.getMaxExpenseCentsBetween(windowStartMs, windowEndMs)
         val windowTransactions = transactionRepository.getBetween(windowStartMs, windowEndMs)
 
-        val zone = ZoneId.systemDefault()
-        val today = Instant.ofEpochMilli(generatedAtMs).atZone(zone).toLocalDate()
-        val budgetCents = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
-        val monthStart = TimeWindows.monthStartMillis(today)
-        val monthEnd = TimeWindows.nextMonthStartMillis(today)
-        val spentInMonth = transactionRepository.getWindowTotals(monthStart, monthEnd).expenseCents
-        val daysInMonth = today.lengthOfMonth()
-        val elapsedDays = today.dayOfMonth
+        // 进度不能越过报告结束日。已结束的周报按该周最后一天所在月累计，年报不套用月预算。
+        val closed = generatedAtMs >= windowEndMs
+        val asOf = generatedAtMs.coerceIn(windowStartMs, windowEndMs - 1)
+        val budgetDate = Instant.ofEpochMilli(asOf).atZone(ZoneId.systemDefault()).toLocalDate()
+        val budgetCents = if (periodType == ReportPeriodType.ANNUAL) {
+            0L
+        } else {
+            monthlyBudgetRepository.observeMonthlyBudgetCents().first()
+        }
+        val spentInMonth = when {
+            budgetCents <= 0L -> 0L
+            periodType == ReportPeriodType.MONTHLY -> totals.expenseCents
+            else -> queries.totals(
+                TimeWindows.monthStartMillis(budgetDate),
+                minOf(windowEndMs, TimeWindows.nextMonthStartMillis(budgetDate)),
+            ).expenseCents
+        }
+        val daysInMonth = budgetDate.lengthOfMonth()
+        val elapsedDays = budgetDate.dayOfMonth
 
         val detailInsights = LocalInsightBuilder.build(
             periodType = periodType,
@@ -67,9 +82,10 @@ class GenerateReportUseCase(
             daysInMonth = daysInMonth,
             largeTxnCents = largeTxn,
             windowTransactions = windowTransactions,
+            periodClosed = closed,
         )
 
-        val series = loadSeriesForScoring(periodType, periodKey)
+        val series = queries.series(periodType, periodKey)
         val advice = ReportAdviceBuilder.build(
             totals = totals,
             topCategories = topCategories,
@@ -79,6 +95,7 @@ class GenerateReportUseCase(
             spentInBudgetMonthCents = spentInMonth,
             elapsedDaysInMonth = elapsedDays,
             daysInMonth = daysInMonth,
+            periodClosed = closed,
         )
         val scored = ReportFactScorer.score(
             totals = totals,
@@ -114,19 +131,7 @@ class GenerateReportUseCase(
                 generatedAtMs = generatedAtMs,
             ),
         )
-    }
-
-    private suspend fun loadSeriesForScoring(
-        periodType: ReportPeriodType,
-        periodKey: String,
-    ) = when (periodType) {
-        ReportPeriodType.ANNUAL ->
-            ReportSeriesCalculator.snapshot(
-                points = emptyList(),
-                currentCategories = emptyList(),
-                previousCategories = emptyList(),
-            )
-        else -> LoadReportSeriesUseCase(transactionRepository)(periodType, periodKey)
+        return series
     }
 
     private fun composeInsights(
@@ -144,12 +149,11 @@ class GenerateReportUseCase(
         }
     }
 
-    private suspend fun buildTopCategories(
-        windowStartMs: Long,
-        windowEndMs: Long,
+    private fun buildTopCategories(
+        categories: List<CategoryExpense>,
         expenseCents: Long,
     ): List<CategoryShare> =
-        transactionRepository.getExpenseByCategory(windowStartMs, windowEndMs)
+        categories
             .take(ReportCategoryLimits.TOP_CATEGORIES)
             .map {
                 CategoryShare(

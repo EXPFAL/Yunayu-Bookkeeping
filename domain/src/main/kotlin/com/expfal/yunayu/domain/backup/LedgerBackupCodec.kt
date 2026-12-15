@@ -1,5 +1,6 @@
 package com.expfal.yunayu.domain.backup
 
+import com.expfal.yunayu.domain.backup.BackupJsonReader.Row
 import com.expfal.yunayu.domain.model.BackupAccount
 import com.expfal.yunayu.domain.model.BackupReport
 import com.expfal.yunayu.domain.model.BackupSubscription
@@ -7,15 +8,14 @@ import com.expfal.yunayu.domain.model.BackupTag
 import com.expfal.yunayu.domain.model.BackupTransaction
 import com.expfal.yunayu.domain.model.BackupTransfer
 import com.expfal.yunayu.domain.model.LedgerBackup
+import java.io.Reader
 
-/**
- * 账本备份 JSON 编解码（纯函数，不依赖 Android）。
- *
- * 用手写轻量解析避免 :domain 引入第三方 JSON 库；字段集合固定、无嵌套嵌套数组以外的复杂结构。
- */
+/** 备份 v1。流由调用方关闭；字符串入口供小快照和测试使用。 */
 object LedgerBackupCodec {
 
-    fun encode(backup: LedgerBackup): String = buildString {
+    fun encode(backup: LedgerBackup): String = buildString { encodeTo(backup, this) }
+
+    fun encodeTo(backup: LedgerBackup, output: Appendable) = with(output) {
         append('{')
         appendJsonString("format", backup.format)
         append(',')
@@ -64,44 +64,59 @@ object LedgerBackupCodec {
             appendJsonNumber("lastUsedAccountId", backup.lastUsedAccountId)
         }
         append(",\"subscriptionReminderKeys\":[")
-        backup.subscriptionReminderKeys.toList().forEachIndexed { i, key ->
+        backup.subscriptionReminderKeys.forEachIndexed { i, key ->
             if (i > 0) append(',')
             append('"').append(escape(key)).append('"')
         }
         append(']')
         append('}')
+        Unit
     }
 
-    fun decode(json: String): LedgerBackup {
-        val root = JsonObjectParser.parseObject(json)
-        val format = root.string("format")
-            ?: throw IllegalArgumentException("missing format")
-        val formatVersion = root.int("formatVersion")
-            ?: throw IllegalArgumentException("missing formatVersion")
+    fun decode(json: String): LedgerBackup = decode(json.reader())
+
+    fun decode(input: Reader): LedgerBackup {
+        val reader = BackupJsonReader(input)
+        var accounts: List<BackupAccount>? = null
+        var tags: List<BackupTag>? = null
+        var transactions: List<BackupTransaction>? = null
+        var transfers: List<BackupTransfer>? = null
+        var subscriptions: List<BackupSubscription>? = null
+        var reports: List<BackupReport>? = null
+        var reminderKeys = emptySet<String>()
+        val root = reader.readRoot { key ->
+            when (key) {
+                "accounts" -> accounts = reader.rows(::parseAccount)
+                "tags" -> tags = reader.rows(::parseTag)
+                "transactions" -> transactions = reader.rows(::parseTransaction)
+                "transfers" -> transfers = reader.rows(::parseTransfer)
+                "subscriptions" -> subscriptions = reader.rows(::parseSubscription)
+                "reports" -> reports = reader.rows(::parseReport)
+                "subscriptionReminderKeys" -> reminderKeys = reader.strings()
+                else -> return@readRoot false
+            }
+            true
+        }
         val dbVersion = root.int("dbVersion")
-            ?: throw IllegalArgumentException("missing dbVersion")
-        val exportedAt = root.long("exportedAt")
-            ?: throw IllegalArgumentException("missing exportedAt")
         return LedgerBackup(
-            format = format,
-            formatVersion = formatVersion,
+            format = root.string("format"),
+            formatVersion = root.int("formatVersion"),
             dbVersion = dbVersion,
-            exportedAt = exportedAt,
-            accounts = root.array("accounts").map { parseAccount(it.asObject()) },
-            tags = root.array("tags").map { parseTag(it.asObject()) },
-            transactions = root.array("transactions").map { parseTransaction(it.asObject()) },
-            transfers = root.array("transfers").map { parseTransfer(it.asObject()) },
-            subscriptions = root.array("subscriptions").map { parseSubscription(it.asObject()) },
-            reports = root.array("reports").map { parseReport(it.asObject()) },
-            monthlyBudgetCents = root.long("monthlyBudgetCents") ?: 0L,
+            exportedAt = root.long("exportedAt"),
+            accounts = requireNotNull(accounts) { "备份缺少账户表" },
+            tags = requireNotNull(tags) { "备份缺少标签表" },
+            transactions = requireNotNull(transactions) { "备份缺少交易表" },
+            transfers = requireNotNull(transfers) { "备份缺少转账表" },
+            // v7 没有订阅表，v8 的不同分支可能没有；v9 起必有。
+            subscriptions = if (dbVersion < 9) subscriptions.orEmpty() else requireNotNull(subscriptions) { "备份缺少订阅表" },
+            reports = requireNotNull(reports) { "备份缺少报告表" },
+            monthlyBudgetCents = root.long("monthlyBudgetCents", 0L),
             lastUsedAccountId = root.longOrNull("lastUsedAccountId"),
-            subscriptionReminderKeys = root.array("subscriptionReminderKeys")
-                .mapNotNull { it.asStringOrNull() }
-                .toSet(),
+            subscriptionReminderKeys = reminderKeys,
         )
     }
 
-    private fun StringBuilder.appendAccount(a: BackupAccount) {
+    private fun Appendable.appendAccount(a: BackupAccount) {
         append('{')
         appendJsonNumber("id", a.id)
         append(',')
@@ -113,7 +128,7 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendTag(t: BackupTag) {
+    private fun Appendable.appendTag(t: BackupTag) {
         append('{')
         appendJsonNumber("id", t.id)
         append(',')
@@ -131,7 +146,7 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendTransaction(t: BackupTransaction) {
+    private fun Appendable.appendTransaction(t: BackupTransaction) {
         append('{')
         appendJsonNumber("id", t.id)
         append(',')
@@ -151,7 +166,7 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendTransfer(t: BackupTransfer) {
+    private fun Appendable.appendTransfer(t: BackupTransfer) {
         append('{')
         appendJsonNumber("id", t.id)
         append(',')
@@ -169,7 +184,7 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendSubscription(s: BackupSubscription) {
+    private fun Appendable.appendSubscription(s: BackupSubscription) {
         append('{')
         appendJsonNumber("id", s.id)
         append(',')
@@ -181,7 +196,7 @@ object LedgerBackupCodec {
         append(',')
         if (s.note == null) append("\"note\":null") else appendJsonString("note", s.note)
         append(',')
-        append("\"isActive\":").append(s.isActive)
+        append("\"isActive\":").append(s.isActive.toString())
         append(',')
         appendJsonNumber("billingStartAt", s.billingStartAt)
         append(',')
@@ -203,7 +218,7 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendReport(r: BackupReport) {
+    private fun Appendable.appendReport(r: BackupReport) {
         append('{')
         appendJsonNumber("id", r.id)
         append(',')
@@ -243,12 +258,12 @@ object LedgerBackupCodec {
         append('}')
     }
 
-    private fun StringBuilder.appendJsonString(key: String, value: String) {
+    private fun Appendable.appendJsonString(key: String, value: String) {
         append('"').append(key).append("\":\"").append(escape(value)).append('"')
     }
 
-    private fun StringBuilder.appendJsonNumber(key: String, value: Long) {
-        append('"').append(key).append("\":").append(value)
+    private fun Appendable.appendJsonNumber(key: String, value: Long) {
+        append('"').append(key).append("\":").append(value.toString())
     }
 
     private fun escape(value: String): String = buildString(value.length) {
@@ -268,74 +283,74 @@ object LedgerBackupCodec {
         }
     }
 
-    private fun parseAccount(o: JsonObjectParser.Obj): BackupAccount = BackupAccount(
-        id = o.long("id") ?: error("account.id"),
-        name = o.string("name") ?: error("account.name"),
-        createdAt = o.long("createdAt") ?: 0L,
-        initialBalanceCents = o.long("initialBalanceCents") ?: 0L,
+    private fun parseAccount(o: Row): BackupAccount = BackupAccount(
+        id = o.long("id"),
+        name = o.string("name"),
+        createdAt = o.long("createdAt", 0L),
+        initialBalanceCents = o.long("initialBalanceCents", 0L),
     )
 
-    private fun parseTag(o: JsonObjectParser.Obj): BackupTag = BackupTag(
-        id = o.long("id") ?: error("tag.id"),
-        name = o.string("name") ?: error("tag.name"),
+    private fun parseTag(o: Row): BackupTag = BackupTag(
+        id = o.long("id"),
+        name = o.string("name"),
         parentId = o.longOrNull("parentId"),
-        sortOrder = o.int("sortOrder") ?: 0,
+        sortOrder = o.int("sortOrder", 0),
         icon = o.stringOrNull("icon"),
-        createdAt = o.long("createdAt") ?: 0L,
-        updatedAt = o.long("updatedAt") ?: 0L,
+        createdAt = o.long("createdAt", 0L),
+        updatedAt = o.long("updatedAt", 0L),
     )
 
-    private fun parseTransaction(o: JsonObjectParser.Obj): BackupTransaction = BackupTransaction(
-        id = o.long("id") ?: error("tx.id"),
-        amountCents = o.long("amountCents") ?: error("tx.amountCents"),
-        type = o.string("type") ?: error("tx.type"),
+    private fun parseTransaction(o: Row): BackupTransaction = BackupTransaction(
+        id = o.long("id"),
+        amountCents = o.long("amountCents"),
+        type = o.string("type"),
         note = o.stringOrNull("note"),
         tagId = o.longOrNull("tagId"),
         accountId = o.longOrNull("accountId"),
-        occurredAt = o.long("occurredAt") ?: 0L,
-        createdAt = o.long("createdAt") ?: 0L,
+        occurredAt = o.long("occurredAt"),
+        createdAt = o.long("createdAt", 0L),
     )
 
-    private fun parseTransfer(o: JsonObjectParser.Obj): BackupTransfer = BackupTransfer(
-        id = o.long("id") ?: error("tf.id"),
-        fromAccountId = o.long("fromAccountId") ?: error("tf.from"),
-        toAccountId = o.long("toAccountId") ?: error("tf.to"),
-        amountCents = o.long("amountCents") ?: error("tf.amount"),
+    private fun parseTransfer(o: Row): BackupTransfer = BackupTransfer(
+        id = o.long("id"),
+        fromAccountId = o.long("fromAccountId"),
+        toAccountId = o.long("toAccountId"),
+        amountCents = o.long("amountCents"),
         note = o.stringOrNull("note"),
-        occurredAt = o.long("occurredAt") ?: 0L,
-        createdAt = o.long("createdAt") ?: 0L,
+        occurredAt = o.long("occurredAt"),
+        createdAt = o.long("createdAt", 0L),
     )
 
-    private fun parseSubscription(o: JsonObjectParser.Obj): BackupSubscription = BackupSubscription(
-        id = o.long("id") ?: error("sub.id"),
-        name = o.string("name") ?: error("sub.name"),
-        amountCents = o.long("amountCents") ?: 0L,
-        billingCycle = o.string("billingCycle") ?: error("sub.cycle"),
+    private fun parseSubscription(o: Row): BackupSubscription = BackupSubscription(
+        id = o.long("id"),
+        name = o.string("name"),
+        amountCents = o.long("amountCents"),
+        billingCycle = o.string("billingCycle"),
         note = o.stringOrNull("note"),
-        isActive = o.bool("isActive") ?: true,
-        billingStartAt = o.long("billingStartAt") ?: 0L,
+        isActive = o.bool("isActive", true),
+        billingStartAt = o.long("billingStartAt", 0L),
         lastPostedDueAt = o.longOrNull("lastPostedDueAt"),
         lastPostedAt = o.longOrNull("lastPostedAt"),
-        createdAt = o.long("createdAt") ?: 0L,
-        updatedAt = o.long("updatedAt") ?: 0L,
+        createdAt = o.long("createdAt", 0L),
+        updatedAt = o.long("updatedAt", 0L),
     )
 
-    private fun parseReport(o: JsonObjectParser.Obj): BackupReport = BackupReport(
-        id = o.long("id") ?: error("report.id"),
-        reportType = o.string("reportType") ?: error("report.type"),
-        periodKey = o.string("periodKey") ?: error("report.key"),
-        windowStartMs = o.long("windowStartMs") ?: 0L,
-        windowEndMs = o.long("windowEndMs") ?: 0L,
-        incomeCents = o.long("incomeCents") ?: 0L,
-        expenseCents = o.long("expenseCents") ?: 0L,
-        topCategories = o.string("topCategories") ?: "",
-        prevIncomeCents = o.long("prevIncomeCents") ?: 0L,
-        prevExpenseCents = o.long("prevExpenseCents") ?: 0L,
+    private fun parseReport(o: Row): BackupReport = BackupReport(
+        id = o.long("id"),
+        reportType = o.string("reportType"),
+        periodKey = o.string("periodKey"),
+        windowStartMs = o.long("windowStartMs", 0L),
+        windowEndMs = o.long("windowEndMs", 0L),
+        incomeCents = o.long("incomeCents", 0L),
+        expenseCents = o.long("expenseCents", 0L),
+        topCategories = o.string("topCategories", ""),
+        prevIncomeCents = o.long("prevIncomeCents", 0L),
+        prevExpenseCents = o.long("prevExpenseCents", 0L),
         analysisText = o.stringOrNull("analysisText"),
-        status = o.string("status") ?: "",
-        engine = o.string("engine") ?: "",
-        contentVersion = o.string("contentVersion") ?: "",
-        generatedAt = o.long("generatedAt") ?: 0L,
-        localInsights = o.string("localInsights") ?: "",
+        status = o.string("status", ""),
+        engine = o.string("engine", ""),
+        contentVersion = o.string("contentVersion", ""),
+        generatedAt = o.long("generatedAt", 0L),
+        localInsights = o.string("localInsights", ""),
     )
 }

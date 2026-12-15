@@ -30,7 +30,7 @@ interface TagDao {
     suspend fun insertAll(tags: List<TagEntity>): List<Long>
 
     /** 全量加载标签（影响面计算时用于在内存中构建父子邻接表）。 */
-    @Query("SELECT * FROM tags")
+    @Query("SELECT * FROM tags ORDER BY sort_order ASC, id ASC")
     suspend fun getAll(): List<TagEntity>
 
     /** 统计指定父节点下同名标签数量（重名校验，父节点为根不适用）。 */

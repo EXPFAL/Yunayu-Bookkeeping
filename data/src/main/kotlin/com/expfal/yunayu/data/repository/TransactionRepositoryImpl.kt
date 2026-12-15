@@ -5,6 +5,7 @@ import com.expfal.yunayu.data.local.dao.AccountDao
 import com.expfal.yunayu.data.local.dao.TransactionDao
 import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.domain.model.AccountFilter
+import com.expfal.yunayu.domain.model.BudgetTotals
 import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
@@ -63,6 +64,15 @@ class TransactionRepositoryImpl @Inject constructor(
         excludedTagName,
     )
 
+    override fun observeBudgetTotals(
+        monthStart: Long,
+        monthEnd: Long,
+        weekStart: Long,
+        weekEnd: Long,
+        excludedTagName: String,
+    ): Flow<BudgetTotals> = transactionDao.observeBudgetTotals(monthStart, monthEnd, weekStart, weekEnd, excludedTagName)
+        .distinctUntilChanged()
+
     override fun observeHeldCents(): Flow<Long> = combine(
         transactionDao.observeHeldCents(),
         accountDao.observeInitialBalanceSum(),
@@ -109,14 +119,23 @@ class TransactionRepositoryImpl @Inject constructor(
         tagIds: List<Long>,
         noteKeyword: String?,
         accountFilter: AccountFilter,
+        limit: Int,
     ): Flow<List<RecentTransaction>> {
         val keyword = noteKeyword?.takeIf { it.isNotBlank() }?.let { escapeLikeKeyword(it) }
         val (mode, id) = accountFilter.toModeAndId()
         val rows: Flow<List<TransactionDao.RecentTransactionRow>> =
             if (tagIds.isEmpty()) {
-                transactionDao.observeFiltered(startInclusiveMs, endExclusiveMs, keyword, mode, id)
+                transactionDao.observeFiltered(startInclusiveMs, endExclusiveMs, keyword, mode, id, limit)
             } else {
-                transactionDao.observeFilteredByTags(startInclusiveMs, endExclusiveMs, keyword, tagIds, mode, id)
+                transactionDao.observeFilteredByTags(
+                    startInclusiveMs,
+                    endExclusiveMs,
+                    keyword,
+                    tagIds,
+                    mode,
+                    id,
+                    limit,
+                )
             }
         return rows.map { list -> list.mapNotNull { it.toRecentDomainOrNull() } }
             .distinctUntilChanged()

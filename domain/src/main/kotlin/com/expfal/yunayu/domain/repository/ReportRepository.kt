@@ -17,15 +17,13 @@ interface ReportRepository {
     suspend fun upsert(report: Report)
 
     /**
-     * 将窗口覆盖 [epochMillis] 的报告状态置为 STALE，供报告页手动重试前标脏。
-     *
-     * 覆盖口径为半开区间 `[windowStartMs, windowEndMs)`，周报、月报与年报均按此口径存储，
-     * 因此单次调用同时命中周报、月报与年报。
+     * 将窗口覆盖 [epochMillis] 的报告，以及通过环比或趋势依赖该期的后续报告置为 STALE。
+     * 窗口按半开区间 `[windowStartMs, windowEndMs)` 判断。
      */
     suspend fun invalidateWhereWindowContains(epochMillis: Long)
 
     /**
-     * 批量将窗口覆盖任一 [epochs] 的报告标脏为 STALE。
+     * 批量将依赖任一 [epochs] 的报告标脏为 STALE。
      *
      * 默认对去重后的时间戳逐个调用 [invalidateWhereWindowContains]；生产实现可在同一事务内批量执行。
      */

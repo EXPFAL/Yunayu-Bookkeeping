@@ -26,7 +26,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,9 +128,17 @@ class QuickAddViewModel @Inject constructor(
 
     /** 建议分类刷新任务句柄；连续刷新时先取消旧任务，避免陈旧结果回写覆盖新方向的结果。 */
     private var suggestedTagsJob: Job? = null
+    private var allTagsJob: Job? = null
+    private var accountsJob: Job? = null
+    private var parseJob: Job? = null
+    private var accountChosenByUser = false
 
-    /** 备注猜分类任务。 */
-    private var noteSuggestJob: Job? = null
+    private val noteSuggest = QuickAddNoteSuggest(
+        scope = viewModelScope,
+        uiState = _uiState,
+        suggestTagsFromNoteUseCase = suggestTagsFromNoteUseCase,
+        tagChosenByUser = { tagChosenByUser },
+    )
 
     private val _events = MutableSharedFlow<QuickAddEvent>(
         extraBufferCapacity = 1,
@@ -137,61 +146,24 @@ class QuickAddViewModel @Inject constructor(
     )
     val events: Flow<QuickAddEvent> = _events.asSharedFlow()
 
-    init {
-        // 预先加载账户数据，避免首次打开时的空状态闪烁
-        viewModelScope.launch {
-            val accounts = runCatching { accountRepository.getAccounts() }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.w(TAG, "Failed to preload accounts", throwable)
-                }
-                .getOrDefault(emptyList())
-            val rememberedId = runCatching { accountRepository.observeLastUsedAccountId().first() }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.w(TAG, "Failed to read last used account id", throwable)
-                }
-                .getOrNull()
-            val preselect = rememberedId?.takeIf { id -> accounts.any { it.id == id } }
-            _uiState.update { it.copy(accounts = accounts, selectedAccountId = preselect) }
-        }
-    }
-
     /**
      * 弹层每次打开时重置所有陈旧输入与 NL 状态，避免跨开闭存活导致上次内容残留；
      * 同时并行加载账户、标签、根名映射，数据异步填充 UI，避免三段式渲染。
      */
     fun resetForOpen() {
+        if (_uiState.value.saving) return
         nlConfirmPending = false
         tagChosenByUser = false
-        noteSuggestJob?.cancel()
+        accountChosenByUser = false
+        accountsJob?.cancel()
+        allTagsJob?.cancel()
+        parseJob?.cancel()
+        noteSuggest.cancel()
         _uiState.update {
-            it.copy(
-                amountText = "",
-                nlMode = false,
-                nlInputText = "",
-                nlDraft = null,
-                nlFailure = null,
-                confirmRequested = false,
-                saveFailed = false,
-                nlTagId = null,
-                transactionType = TransactionType.EXPENSE,
-                // 保留旧 accounts 和 selectedAccountId 直到新数据加载完成，避免首帧闪烁
-                transferMode = false,
-                fromAccountId = null,
-                toAccountId = null,
-                transferNote = "",
-                transferError = null,
-                manualNote = "",
-                noteSuggestedTags = emptyList(),
-                noteSuggestLoading = false,
-            )
+            QuickAddUiState(accounts = it.accounts, selectedAccountId = it.selectedAccountId)
         }
-        // 并行加载账户、标签、根名映射
-        viewModelScope.launch {
-            launch { reloadAccounts() }
-            launch { refreshSuggestedTagsInternal() }
-        }
+        accountsJob = viewModelScope.launch { reloadAccounts() }
+        refreshSuggestedTags()
     }
 
     /**
@@ -212,8 +184,11 @@ class QuickAddViewModel @Inject constructor(
                 Log.w(TAG, "Failed to read last used account id", throwable)
             }
             .getOrNull()
-        val preselect = rememberedId?.takeIf { id -> accounts.any { it.id == id } }
-        _uiState.update { it.copy(accounts = accounts, selectedAccountId = preselect) }
+        currentCoroutineContext().ensureActive()
+        _uiState.update { state ->
+            val selected = if (accountChosenByUser) state.selectedAccountId else rememberedId
+            state.copy(accounts = accounts, selectedAccountId = selected?.takeIf { id -> accounts.any { it.id == id } })
+        }
     }
 
     /**
@@ -234,40 +209,23 @@ class QuickAddViewModel @Inject constructor(
      * 内部刷新建议分类与根名映射的实现，供 [resetForOpen] 和 [refreshSuggestedTags] 共用。
      */
     private suspend fun refreshSuggestedTagsInternal(preselectTagId: Long? = null) {
-        val tags = loadSuggestedTags()
-        val rootNameById = loadRootNames()
+        val snapshot = getRecentCategoriesUseCase.load(_uiState.value.transactionType)
+        currentCoroutineContext().ensureActive()
         _uiState.update { state ->
-            if (state.nlMode) {
-                state.copy(
-                    suggestedTags = tags,
-                    rootNameById = rootNameById,
-                )
-            } else {
-                val nextSelected = when {
-                    preselectTagId != null -> preselectTagId
-                    tagChosenByUser -> state.selectedTagId
-                    else -> tags.firstOrNull()?.id
-                }
-                state.copy(
-                    suggestedTags = tags,
-                    selectedTagId = nextSelected,
-                    rootNameById = rootNameById,
-                )
+            val nextSelected = when {
+                state.nlMode -> state.selectedTagId
+                preselectTagId != null -> preselectTagId
+                tagChosenByUser -> state.selectedTagId
+                else -> snapshot.suggestions.firstOrNull()?.id
             }
+            state.copy(
+                suggestedTags = snapshot.suggestions,
+                selectedTagId = nextSelected,
+                rootNameById = snapshot.rootNameById,
+                allTagsByRoot = if (state.nlMode) state.allTagsByRoot else snapshot.tagsByRoot,
+            )
         }
     }
-
-    /**
-     * 加载根标签 id→名称 映射，供子标签 chip 展示「父·子」两级名；
-     * 失败保持空 Map（不阻塞建议 chips），[kotlinx.coroutines.CancellationException] 直接重抛。
-     */
-    private suspend fun loadRootNames(): Map<Long, String> =
-        runCatching { TagTreeLoader.loadRootNameById(tagRepository) }
-            .onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                Log.w(TAG, "Failed to load root tag names", throwable)
-            }
-            .getOrDefault(emptyMap())
 
     /**
      * 加载全部标签并按根分组，供「更多分类」选择层展示（仅子类可选，父类仅作分组头；筛选宿主除外）。
@@ -275,7 +233,8 @@ class QuickAddViewModel @Inject constructor(
      * 按 [type] 收支方向过滤根列表：收入仅保留收入根、支出排除收入根。
      */
     fun loadAllTags(type: TransactionType) {
-        viewModelScope.launch {
+        allTagsJob?.cancel()
+        allTagsJob = viewModelScope.launch {
             val mapping = runCatching {
                 TagTreeLoader.loadByRoot(
                     tagRepository = tagRepository,
@@ -293,24 +252,8 @@ class QuickAddViewModel @Inject constructor(
                     Log.w(TAG, "Failed to load all tags", throwable)
                 }
                 .getOrDefault(emptyMap())
+            currentCoroutineContext().ensureActive()
             _uiState.update { it.copy(allTagsByRoot = mapping) }
-        }
-    }
-
-    /** 加载建议分类；useCase 失败时回退根标签（按当前收支方向过滤），仍失败则保持空列表。 */
-    private suspend fun loadSuggestedTags(): List<Tag> {
-        return try {
-            getRecentCategoriesUseCase(type = _uiState.value.transactionType)
-        } catch (throwable: Throwable) {
-            if (throwable is CancellationException) throw throwable
-            Log.w(TAG, "Failed to load recent categories, fallback to root tags", throwable)
-            val roots = runCatching { tagRepository.getChildren(parentId = null) }
-                .onFailure { Log.w(TAG, "Failed to load root tags", it) }
-                .getOrDefault(emptyList())
-            when (_uiState.value.transactionType) {
-                TransactionType.INCOME -> roots.filter { it.name == IncomeTags.INCOME_ROOT_NAME }
-                TransactionType.EXPENSE -> roots.filter { it.name != IncomeTags.INCOME_ROOT_NAME }
-            }
         }
     }
 
@@ -357,6 +300,7 @@ class QuickAddViewModel @Inject constructor(
      */
     fun onSelectAccount(accountId: Long?) {
         if (_uiState.value.saving) return
+        accountChosenByUser = true
         _uiState.update { it.copy(selectedAccountId = accountId) }
     }
 
@@ -369,17 +313,20 @@ class QuickAddViewModel @Inject constructor(
         if (state.saving || state.nlParsing || state.confirmRequested) return
         if (!state.transferMode && state.transactionType == type) return
         tagChosenByUser = false
+        allTagsJob?.cancel()
         _uiState.update {
             it.copy(
                 transactionType = type,
+                selectedTagId = null,
+                suggestedTags = emptyList(),
+                allTagsByRoot = emptyMap(),
                 transferMode = false,
                 transferError = null,
                 noteSuggestedTags = emptyList(),
             )
         }
         refreshSuggestedTags()
-        loadAllTags(type)
-        scheduleNoteSuggest(_uiState.value.manualNote)
+        noteSuggest.schedule(_uiState.value.manualNote)
     }
 
     /**
@@ -413,44 +360,7 @@ class QuickAddViewModel @Inject constructor(
     /** 更新数字模式收支的手动备注；非空且用户未主动选分类时触发备注猜分类（不清除频次预选）。 */
     fun onManualNoteChange(note: String) {
         _uiState.update { it.copy(manualNote = note) }
-        scheduleNoteSuggest(note)
-    }
-
-    private fun scheduleNoteSuggest(note: String) {
-        noteSuggestJob?.cancel()
-        val trimmed = note.trim()
-        if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(noteSuggestedTags = emptyList(), noteSuggestLoading = false) }
-            return
-        }
-        noteSuggestJob = viewModelScope.launch {
-            delay(NOTE_SUGGEST_DEBOUNCE_MS)
-            val state = _uiState.value
-            if (state.transferMode || state.nlMode || tagChosenByUser) {
-                _uiState.update { it.copy(noteSuggestLoading = false) }
-                return@launch
-            }
-            _uiState.update { it.copy(noteSuggestLoading = true) }
-            val suggestions = runCatching {
-                withTimeoutOrNull(NOTE_SUGGEST_TIMEOUT_MS) {
-                    suggestTagsFromNoteUseCase(trimmed, state.transactionType)
-                } ?: emptyList()
-            }.onFailure { e ->
-                if (e is CancellationException) throw e
-                Log.w(TAG, "Note tag suggest failed", e)
-            }.getOrDefault(emptyList())
-            // 仍满足触发条件才回写，避免用户已选手动分类后被覆盖
-            val latest = _uiState.value
-            if (!tagChosenByUser &&
-                latest.manualNote.trim() == trimmed && !latest.transferMode && !latest.nlMode
-            ) {
-                _uiState.update {
-                    it.copy(noteSuggestedTags = suggestions, noteSuggestLoading = false)
-                }
-            } else {
-                _uiState.update { it.copy(noteSuggestLoading = false) }
-            }
-        }
+        noteSuggest.schedule(note)
     }
 
     /**
@@ -596,6 +506,8 @@ class QuickAddViewModel @Inject constructor(
     fun setNlMode(enabled: Boolean) {
         if (_uiState.value.saving || _uiState.value.nlParsing) return
         nlConfirmPending = false
+        noteSuggest.cancel()
+        allTagsJob?.cancel()
         _uiState.update {
             it.copy(
                 nlMode = enabled,
@@ -607,7 +519,15 @@ class QuickAddViewModel @Inject constructor(
                 transactionType = TransactionType.EXPENSE,
                 transferMode = false,
                 transferError = null,
+                noteSuggestLoading = false,
+                noteSuggestedTags = emptyList(),
+                selectedTagId = if (enabled) it.selectedTagId else null,
             )
+        }
+        if (!enabled) {
+            tagChosenByUser = false
+            refreshSuggestedTags()
+            noteSuggest.schedule(_uiState.value.manualNote)
         }
     }
 
@@ -633,13 +553,7 @@ class QuickAddViewModel @Inject constructor(
                         }
                     }
                     val currentState = _uiState.value
-                    loadAllTags(
-                        type = if (currentState.nlMode) {
-                            currentState.nlDraft?.type ?: TransactionType.EXPENSE
-                        } else {
-                            currentState.transactionType
-                        },
-                    )
+                    if (currentState.nlMode) loadAllTags(currentState.nlDraft?.type ?: TransactionType.EXPENSE)
                     refreshSuggestedTags(preselectTagId = newId)
                     onCreated?.invoke(newId)
                 }
@@ -652,7 +566,20 @@ class QuickAddViewModel @Inject constructor(
 
     /** 更新自然语言输入文本。 */
     fun onNlInputChange(text: String) {
-        _uiState.update { it.copy(nlInputText = text) }
+        val state = _uiState.value
+        if (state.saving || state.nlInputText == text) return
+        parseJob?.cancel()
+        nlConfirmPending = false
+        _uiState.update {
+            it.copy(
+                nlInputText = text,
+                nlParsing = false,
+                nlDraft = null,
+                nlFailure = null,
+                nlTagId = null,
+                confirmRequested = false,
+            )
+        }
     }
 
     /**
@@ -666,10 +593,11 @@ class QuickAddViewModel @Inject constructor(
         if (state.nlParsing || state.saving) return
         val text = state.nlInputText
         _uiState.update { it.copy(nlParsing = true, nlDraft = null, nlFailure = null) }
-        viewModelScope.launch {
+        parseJob = viewModelScope.launch {
             val outcome = runCatching {
                 withTimeoutOrNull(NL_PARSE_TIMEOUT_MILLIS) { parseNaturalLanguageTransactionUseCase(text) }
             }
+            currentCoroutineContext().ensureActive()
             val result = outcome.getOrNull()
             if (result == null) {
                 val throwable = outcome.exceptionOrNull()
@@ -791,11 +719,5 @@ class QuickAddViewModel @Inject constructor(
 
         /** NL 解析最坏耗时上限，超时按引擎不可用降级处理。 */
         private const val NL_PARSE_TIMEOUT_MILLIS = 20_000L
-
-        /** 备注分类建议防抖间隔。 */
-        private const val NOTE_SUGGEST_DEBOUNCE_MS = 300L
-
-        /** 备注分类建议请求超时。 */
-        private const val NOTE_SUGGEST_TIMEOUT_MS = 8_000L
     }
 }

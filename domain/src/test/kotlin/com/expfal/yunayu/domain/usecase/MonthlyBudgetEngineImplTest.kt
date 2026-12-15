@@ -53,14 +53,34 @@ class MonthlyBudgetEngineImplTest {
         assertEquals(3_000L, snapshot.spentCents)
         assertEquals(97_000L, snapshot.remainingCents)
 
-        // 月窗口 [当月 1 日 00:00, 下月 1 日 00:00)；周窗口为本周 ∩ 本月
-        assertEquals(2, transactionRepository.expenseSumWindows.size)
-        val (monthStart, monthEnd) = transactionRepository.expenseSumWindows[0]
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 1)), monthStart)
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 4, 1)), monthEnd)
-        val (weekStart, weekEnd) = transactionRepository.expenseSumWindows[1]
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 9)), weekStart)
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 16)), weekEnd)
+        val monthStart = startOfDayMillis(LocalDate.of(2026, 3, 1))
+        val monthEnd = startOfDayMillis(LocalDate.of(2026, 4, 1))
+        val weekStart = startOfDayMillis(LocalDate.of(2026, 3, 9))
+        val weekEnd = startOfDayMillis(LocalDate.of(2026, 3, 16))
+        assertEquals(
+            setOf(monthStart to monthEnd, weekStart to weekEnd, monthStart to weekStart),
+            transactionRepository.expenseSumWindows.toSet(),
+        )
+    }
+
+    @Test
+    fun `next week income and expenses affect monthly balance but not frozen weekly quota`() = runTest {
+        val nextMonday = LocalDate.of(2026, 3, 16)
+        val transactions = MutableStateFlow<List<Transaction>>(emptyList())
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(transactions),
+        )
+        for ((entry, remaining) in listOf(expense(10_000L, nextMonday) to 90_000L, income(5_000L, nextMonday) to 105_000L)) {
+            transactions.value = listOf(entry)
+            val snapshot = engine.observeSnapshot(LocalDate.of(2026, 3, 11)).first()
+            assertEquals(remaining, snapshot.remainingCents)
+            assertEquals(30_434L, snapshot.weeklyQuotaCents)
+            assertEquals(30_434L, snapshot.weeklyRemainingCents)
+        }
+        transactions.value = listOf(expense(10_000L, nextMonday))
+        val first = engine.observeSnapshot(LocalDate.of(2026, 3, 1)).first()
+        assertEquals(3_225L, first.weeklyQuotaCents)
     }
 
     @Test
@@ -421,6 +441,7 @@ class MonthlyBudgetEngineImplTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)

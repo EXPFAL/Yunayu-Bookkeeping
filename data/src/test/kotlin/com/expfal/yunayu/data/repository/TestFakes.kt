@@ -8,6 +8,7 @@ import com.expfal.yunayu.data.local.entity.AccountEntity
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.data.local.entity.TransferEntity
+import com.expfal.yunayu.domain.model.BudgetTotals
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -214,6 +215,14 @@ class FakeTransactionDao : TransactionDao {
         return incomeSumExcludingTagFlow
     }
 
+    override fun observeBudgetTotals(
+        monthStart: Long,
+        monthEnd: Long,
+        weekStart: Long,
+        weekEnd: Long,
+        excludedTagName: String,
+    ): Flow<BudgetTotals> = flowOf(BudgetTotals(0, 0, 0, 0, 0))
+
     override fun observeHeldCents(): Flow<Long> = heldCentsFlow
 
     override suspend fun getWindowTotals(
@@ -252,6 +261,7 @@ class FakeTransactionDao : TransactionDao {
         noteKeyword: String?,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
         filteredCalls += FilterCall(startInclusiveMs, endExclusiveMs, noteKeyword, accountMode, accountId)
         return filteredRowsFlow
@@ -264,6 +274,7 @@ class FakeTransactionDao : TransactionDao {
         tagIds: List<Long>,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
         filteredByTagsCalls += FilterByTagsCall(startInclusiveMs, endExclusiveMs, noteKeyword, tagIds, accountMode, accountId)
         return filteredByTagsRowsFlow
@@ -351,6 +362,12 @@ class FakeTransferDao : TransferDao {
     val updated = mutableListOf<TransferEntity>()
 
     override fun observeAll(): Flow<List<TransferEntity>> = observeAllFlow
+
+    override fun observeFiltered(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        limit: Int,
+    ): Flow<List<TransferEntity>> = observeAllFlow
 
     override suspend fun getAll(): List<TransferEntity> = allTransfers
 

@@ -1,6 +1,5 @@
 package com.expfal.yunayu.data.repository
 
-import android.util.Log
 import androidx.room.withTransaction
 import com.expfal.yunayu.data.local.YunayuDatabase
 import com.expfal.yunayu.data.local.dao.AccountDao
@@ -15,6 +14,7 @@ import com.expfal.yunayu.data.local.entity.SubscriptionEntity
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.data.local.entity.TransferEntity
+import com.expfal.yunayu.domain.backup.BackupPreferenceChanges
 import com.expfal.yunayu.domain.model.BackupAccount
 import com.expfal.yunayu.domain.model.BackupReport
 import com.expfal.yunayu.domain.model.BackupSubscription
@@ -26,7 +26,13 @@ import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.BackupRepository
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.repository.NotificationPreferencesRepository
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,101 +51,60 @@ class BackupRepositoryImpl @Inject constructor(
     private val notificationPreferencesRepository: NotificationPreferencesRepository,
 ) : BackupRepository {
 
-    override suspend fun loadSnapshot(): LedgerBackup {
-        val accounts = accountDao.getAll().map { it.toBackup() }
-        val tags = tagDao.getAll().map { it.toBackup() }
-        val transactions = transactionDao.getAll().map { it.toBackup() }
-        val transfers = transferDao.getAll().map { it.toBackup() }
-        val subscriptions = subscriptionDao.getAll().map { it.toBackup() }
-        val reports = reportDao.getAll().map { it.toBackup() }
-        return LedgerBackup(
-            dbVersion = LedgerBackup.CURRENT_DB_VERSION,
-            exportedAt = System.currentTimeMillis(),
-            accounts = accounts,
-            tags = tags,
-            transactions = transactions,
-            transfers = transfers,
-            subscriptions = subscriptions,
-            reports = reports,
-            monthlyBudgetCents = monthlyBudgetRepository.observeMonthlyBudgetCents().first(),
-            lastUsedAccountId = accountRepository.observeLastUsedAccountId().first(),
-            subscriptionReminderKeys = notificationPreferencesRepository.getSubscriptionReminderKeys(),
-        )
-    }
+    private val backupMutex = Mutex()
 
-    override suspend fun replaceWithSnapshot(backup: LedgerBackup) {
-        // DataStore 与 Room 无法共事务：先快照旧偏好 → 写新偏好 → 再替换 Room；
-        // Room 失败则恢复旧偏好。崩溃窗口（偏好已新、Room 未完成）仍可能留下 prefs≠库，
-        // 属跨存储固有限制；回滚失败会打日志并以 suppressed 挂到原异常上再抛出。
-        val oldBudget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
-        val oldLastUsedAccountId = accountRepository.observeLastUsedAccountId().first()
-        val oldReminderKeys = notificationPreferencesRepository.getSubscriptionReminderKeys()
-
-        monthlyBudgetRepository.saveMonthlyBudgetCents(backup.monthlyBudgetCents)
-        accountRepository.saveLastUsedAccountId(backup.lastUsedAccountId)
-        notificationPreferencesRepository.replaceSubscriptionReminderKeys(backup.subscriptionReminderKeys)
-
-        try {
-            database.withTransaction {
-                // 先清子表再清父表，避免 FK 失败
-                transactionDao.deleteAll()
-                transferDao.deleteAll()
-                reportDao.deleteAll()
-                subscriptionDao.deleteAll()
-                tagDao.deleteAll()
-                accountDao.deleteAll()
-
-                if (backup.accounts.isNotEmpty()) {
-                    accountDao.insertAll(backup.accounts.map { it.toEntity() })
-                }
-                insertTagsTopologically(backup.tags)
-                if (backup.transactions.isNotEmpty()) {
-                    transactionDao.insertAll(backup.transactions.map { it.toEntity() })
-                }
-                if (backup.transfers.isNotEmpty()) {
-                    transferDao.insertAll(backup.transfers.map { it.toEntity() })
-                }
-                if (backup.subscriptions.isNotEmpty()) {
-                    subscriptionDao.insertAll(backup.subscriptions.map { it.toEntity() })
-                }
-                if (backup.reports.isNotEmpty()) {
-                    reportDao.insertAll(backup.reports.map { it.toEntity() })
-                }
-            }
-        } catch (error: Throwable) {
-            runCatching {
-                monthlyBudgetRepository.saveMonthlyBudgetCents(oldBudget)
-                accountRepository.saveLastUsedAccountId(oldLastUsedAccountId)
-                notificationPreferencesRepository.replaceSubscriptionReminderKeys(oldReminderKeys)
-            }.onFailure { rollbackError ->
-                Log.e(TAG, "Failed to roll back prefs after Room replace failure", rollbackError)
-                error.addSuppressed(rollbackError)
-            }
-            throw error
+    override suspend fun loadSnapshot(): LedgerBackup = backupMutex.withLock {
+        val budget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
+        val accountId = accountRepository.observeLastUsedAccountId().first()
+        val keys = notificationPreferencesRepository.getSubscriptionReminderKeys()
+        // 同一事务读取各表，避免并发记账产生跨快照的外键引用。
+        database.withTransaction {
+            LedgerBackup(
+                dbVersion = LedgerBackup.CURRENT_DB_VERSION,
+                exportedAt = System.currentTimeMillis(),
+                accounts = accountDao.getAll().map { it.toBackup() },
+                tags = tagDao.getAll().map { it.toBackup() },
+                transactions = transactionDao.getAll().map { it.toBackup() },
+                transfers = transferDao.getAll().map { it.toBackup() },
+                subscriptions = subscriptionDao.getAll().map { it.toBackup() },
+                reports = reportDao.getAll().map { it.toBackup() },
+                monthlyBudgetCents = budget,
+                lastUsedAccountId = accountId,
+                subscriptionReminderKeys = keys,
+            )
         }
     }
 
-    /**
-     * 按父子拓扑分层插入标签：每轮插入 `parentId == null` 或父已插入的节点，直到清空。
-     * 若仍有剩余（环或缺失父），抛 [IllegalStateException]。
-     */
-    private suspend fun insertTagsTopologically(tags: List<BackupTag>) {
-        if (tags.isEmpty()) return
-        val remaining = tags.toMutableList()
-        val insertedIds = mutableSetOf<Long>()
-        while (remaining.isNotEmpty()) {
-            val layer = remaining.filter { tag ->
-                tag.parentId == null || tag.parentId in insertedIds
+    override suspend fun replaceWithSnapshot(backup: LedgerBackup) = backupMutex.withLock {
+        val budget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
+        val accountId = accountRepository.observeLastUsedAccountId().first()
+        val keys = notificationPreferencesRepository.getSubscriptionReminderKeys()
+        BackupPreferenceChanges.applyAndCommit {
+            set(budget, backup.monthlyBudgetCents, monthlyBudgetRepository::saveMonthlyBudgetCents)
+            set(accountId, backup.lastUsedAccountId, accountRepository::saveLastUsedAccountId)
+            set(keys, backup.subscriptionReminderKeys, notificationPreferencesRepository::replaceSubscriptionReminderKeys)
+            currentCoroutineContext().ensureActive()
+            // 一旦开始提交，必须等到 Room 明确返回，避免提交后收到取消而误回滚偏好。
+            withContext(NonCancellable) {
+                database.withTransaction { replaceTables(backup) }
             }
-            if (layer.isEmpty()) {
-                throw IllegalStateException(
-                    "backup tags contain a cycle or missing parent; remaining ids=${remaining.map { it.id }}",
-                )
-            }
-            tagDao.insertAll(layer.map { it.toEntity() })
-            insertedIds += layer.map { it.id }
-            remaining.removeAll(layer.toSet())
         }
+    }
+
+    private suspend fun replaceTables(backup: LedgerBackup) {
+        transactionDao.deleteAll()
+        transferDao.deleteAll()
+        reportDao.deleteAll()
+        subscriptionDao.deleteAll()
+        tagDao.deleteAll()
+        accountDao.deleteAll()
+
+        accountDao.insertAll(backup.accounts.map { it.toEntity() })
+        tagDao.insertAll(backup.tags.map { it.toEntity() })
+        transactionDao.insertAll(backup.transactions.map { it.toEntity() })
+        transferDao.insertAll(backup.transfers.map { it.toEntity() })
+        subscriptionDao.insertAll(backup.subscriptions.map { it.toEntity() })
+        reportDao.insertAll(backup.reports.map { it.toEntity() })
     }
 
     private fun AccountEntity.toBackup() = BackupAccount(
@@ -283,8 +248,4 @@ class BackupRepositoryImpl @Inject constructor(
         generatedAt = generatedAt,
         localInsights = localInsights,
     )
-
-    private companion object {
-        const val TAG = "BackupRepository"
-    }
 }

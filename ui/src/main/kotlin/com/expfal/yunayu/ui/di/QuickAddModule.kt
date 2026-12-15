@@ -36,9 +36,8 @@ object QuickAddModule {
 
     @Provides
     fun provideAddParsedTransactionUseCase(
-        transactionRepository: TransactionRepository,
-        reportRepository: ReportRepository,
-    ): AddParsedTransactionUseCase = AddParsedTransactionUseCase(transactionRepository, reportRepository)
+        addTransaction: AddTransactionUseCase,
+    ): AddParsedTransactionUseCase = AddParsedTransactionUseCase(addTransaction)
 
     @Provides
     fun provideRecordTransferUseCase(

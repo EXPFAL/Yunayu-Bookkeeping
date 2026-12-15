@@ -18,9 +18,25 @@ interface TransferDao {
         @ColumnInfo(name = "net_cents") val netCents: Long,
     )
 
-    /** 观察全部转账，按发生时间倒序。 */
+    /** 观察全部转账，按发生时间倒序（无上限；优先用带时间窗的 [observeFiltered]）。 */
     @Query("SELECT * FROM transfers ORDER BY occurred_at DESC")
     fun observeAll(): Flow<List<TransferEntity>>
+
+    /**
+     * 观察时间窗内转账，按发生时间倒序并限行。
+     * 时间参数为 null 表示不设对应边界。
+     */
+    @Query(
+        "SELECT * FROM transfers " +
+            "WHERE (:startInclusiveMs IS NULL OR occurred_at >= :startInclusiveMs) " +
+            "AND (:endExclusiveMs IS NULL OR occurred_at < :endExclusiveMs) " +
+            "ORDER BY occurred_at DESC, id DESC LIMIT :limit",
+    )
+    fun observeFiltered(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        limit: Int,
+    ): Flow<List<TransferEntity>>
 
     /** 一次性获取全部转账（备份导出）。 */
     @Query("SELECT * FROM transfers ORDER BY id ASC")

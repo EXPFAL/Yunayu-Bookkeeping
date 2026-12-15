@@ -2,7 +2,6 @@ package com.expfal.yunayu.ui.di
 
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TagRepository
-import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
 import com.expfal.yunayu.domain.usecase.PostSubscriptionChargeUseCase
 import dagger.Module
 import dagger.Provides
@@ -18,10 +17,8 @@ object SubscriptionModule {
     fun providePostSubscriptionChargeUseCase(
         subscriptionRepository: SubscriptionRepository,
         tagRepository: TagRepository,
-        addTransactionUseCase: AddTransactionUseCase,
     ): PostSubscriptionChargeUseCase = PostSubscriptionChargeUseCase(
         subscriptionRepository = subscriptionRepository,
         tagRepository = tagRepository,
-        addTransactionUseCase = addTransactionUseCase,
     )
 }

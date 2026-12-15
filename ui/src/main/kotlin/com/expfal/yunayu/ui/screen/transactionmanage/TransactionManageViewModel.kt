@@ -13,11 +13,11 @@ import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
 import com.expfal.yunayu.domain.usecase.DeleteTransactionUseCase
 import com.expfal.yunayu.domain.usecase.DeleteTransferUseCase
+import com.expfal.yunayu.domain.util.LedgerListLimits
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.domain.util.TimeWindows
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -27,12 +27,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 /** 收支管理时间筛选维度。 */
@@ -66,7 +69,9 @@ data class TransferRow(
 data class TransactionManageUiState(
     val transactions: List<RecentTransaction> = emptyList(),
     val loading: Boolean = true,
+    val hasMore: Boolean = false,
     val timeRange: TimeFilter = TimeFilter.THIS_MONTH,
+    val customWindow: Pair<Long, Long>? = null,
     val selectedTagIds: Set<Long> = emptySet(),
     val keyword: String = "",
     val accounts: List<Account> = emptyList(),
@@ -92,22 +97,15 @@ sealed interface TransactionManageEvent {
 
 /** 观察链组装结果：时间窗 + 标签集合 + 备注关键词 + 账户筛选 + 可选自定义半开区间。 */
 private data class FilterParams(
+    val tab: ManageTab,
     val timeRange: TimeFilter,
     val tagIds: Set<Long>,
-    val keyword: String,
     val accountFilter: AccountFilter,
     val customWindow: Pair<Long, Long>?,
 )
 
-/**
- * 「收支管理」ViewModel：按时间窗、标签、备注关键词组合筛选交易，并承载交易删除。
- *
- * 筛选链路以 [combine] 组装三个 [MutableStateFlow]（时间窗 / 标签集合 / 关键词），关键词经
- * [debounce] 防抖后经 [flatMapLatest] 订阅 [TransactionRepository.observeFiltered]，任一环节异常
- * 由 `.catch` 兜底并置 loading=false。删除采用「先请求、再确认」两段式，`busy` 防重入，
- * 成功 / 失败分别发出 [TransactionManageEvent.Deleted] / [TransactionManageEvent.Failed]。
- */
-@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+/** 收支管理：以界面状态为筛选来源，只订阅当前标签页。 */
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class TransactionManageViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
@@ -121,13 +119,7 @@ class TransactionManageViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TransactionManageUiState())
     val uiState: StateFlow<TransactionManageUiState> = _uiState.asStateFlow()
 
-    private val timeRangeFlow = MutableStateFlow(TimeFilter.THIS_MONTH)
-    private val selectedTagIdsFlow = MutableStateFlow<Set<Long>>(emptySet())
-    private val keywordFlow = MutableStateFlow("")
-    private val accountFilterFlow = MutableStateFlow<AccountFilter>(AccountFilter.All)
-
-    /** 非 null 时覆盖 [TimeFilter] 的预设窗口（报告下钻）。 */
-    private val customWindowFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+    private val rowLimit = MutableStateFlow(LedgerListLimits.MANAGE)
 
     private val _events = MutableSharedFlow<TransactionManageEvent>(
         extraBufferCapacity = 1,
@@ -136,59 +128,61 @@ class TransactionManageViewModel @Inject constructor(
     val events: Flow<TransactionManageEvent> = _events.asSharedFlow()
 
     init {
-        observeTransactions()
+        observeRows()
         loadAllTags()
         observeUncategorizedCount()
         observeAccounts()
-        observeTransfers()
     }
 
     /** 切换时间筛选维度，立即重查；清除自定义下钻窗口。 */
     fun selectTimeRange(filter: TimeFilter) {
         if (filter == TimeFilter.CUSTOM) return
-        customWindowFlow.value = null
-        timeRangeFlow.value = filter
-        _uiState.update { it.copy(timeRange = filter) }
+        _uiState.update { it.copy(timeRange = filter, customWindow = null) }
     }
 
     /**
      * 应用报告下钻窗口：自定义半开区间 + 标签集合（可空集合表示不过滤标签）。
      */
     fun applyWindowFilter(startMs: Long, endMs: Long, tagIds: Set<Long>) {
-        customWindowFlow.value = startMs to endMs
-        selectedTagIdsFlow.value = tagIds
-        timeRangeFlow.value = TimeFilter.CUSTOM
         _uiState.update {
             it.copy(
+                tab = ManageTab.TRANSACTIONS,
                 timeRange = TimeFilter.CUSTOM,
+                customWindow = startMs to endMs,
                 selectedTagIds = tagIds,
+                keyword = "",
+                accountFilter = AccountFilter.All,
             )
         }
     }
 
     /** 切换标签选中态：已选则移除、未选则加入（多选）。 */
     fun toggleTagSelection(tagId: Long) {
-        val next = selectedTagIdsFlow.value.let { if (tagId in it) it - tagId else it + tagId }
-        selectedTagIdsFlow.value = next
-        _uiState.update { it.copy(selectedTagIds = next) }
+        _uiState.update {
+            val ids = it.selectedTagIds
+            it.copy(selectedTagIds = if (tagId in ids) ids - tagId else ids + tagId)
+        }
     }
 
     /** 清空标签筛选。 */
     fun clearTagSelection() {
-        selectedTagIdsFlow.value = emptySet()
         _uiState.update { it.copy(selectedTagIds = emptySet()) }
     }
 
     /** 更新备注关键词（经防抖后触发重查）。 */
     fun onKeywordChange(keyword: String) {
-        keywordFlow.value = keyword
         _uiState.update { it.copy(keyword = keyword) }
     }
 
     /** 切换账户筛选维度，立即重查。 */
     fun selectAccountFilter(filter: AccountFilter) {
-        accountFilterFlow.value = filter
         _uiState.update { it.copy(accountFilter = filter) }
+    }
+
+    fun loadMore() {
+        if (!_uiState.value.hasMore) return
+        _uiState.update { it.copy(hasMore = false) }
+        rowLimit.update { it + LedgerListLimits.MANAGE }
     }
 
     /** 请求删除一笔交易，置入 [TransactionManageUiState.pendingDelete] 供 UI 二次确认。 */
@@ -277,49 +271,52 @@ class TransactionManageViewModel @Inject constructor(
         }
     }
 
-    /** 组装筛选观察链：组合时间窗 / 标签 / 关键词 / 账户筛选（空关键词直通、非空防抖），订阅仓储过滤流。 */
-    private fun observeTransactions() {
+    /** 每次筛选从首批开始；多读一条判定是否还有更早的记录，不另查 COUNT。 */
+    private fun observeRows() {
         viewModelScope.launch {
-            combine(
-                timeRangeFlow,
-                selectedTagIdsFlow,
-                keywordFlow.debounce { keyword ->
-                    if (keyword.isEmpty()) 0L else KEYWORD_DEBOUNCE_MILLIS
-                },
-                accountFilterFlow,
-                customWindowFlow,
-            ) { range, tagIds, keyword, accountFilter, customWindow ->
-                FilterParams(range, tagIds, keyword, accountFilter, customWindow)
+            val filters = uiState.map {
+                FilterParams(it.tab, it.timeRange, it.selectedTagIds, it.accountFilter, it.customWindow)
+            }.distinctUntilChanged()
+            val keywords = uiState.map { it.keyword }.distinctUntilChanged()
+                .debounce { if (it.isBlank()) 0L else KEYWORD_DEBOUNCE_MILLIS }
+            combine(filters, keywords) { params, keyword ->
+                params to keyword.takeIf { params.tab == ManageTab.TRANSACTIONS && it.isNotBlank() }
+            }.distinctUntilChanged().collectLatest { (params, keyword) ->
+                val (start, end) = params.customWindow ?: windowFor(params.timeRange)
+                rowLimit.value = LedgerListLimits.MANAGE
+                _uiState.update {
+                    it.copy(loading = true, hasMore = false, transactions = emptyList(), transfers = emptyList())
+                }
+                rowLimit.collectLatest { limit ->
+                    try {
+                        if (params.tab == ManageTab.TRANSFERS) {
+                            collectTransfers(start, end, limit)
+                        } else {
+                            transactionRepository.observeFiltered(
+                                start,
+                                end,
+                                params.tagIds.toList(),
+                                keyword,
+                                params.accountFilter,
+                                limit + 1,
+                            ).collect { rows ->
+                                _uiState.update {
+                                    it.copy(loading = false, transactions = rows.take(limit), hasMore = rows.size > limit)
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to load ${params.tab}", e)
+                        _uiState.update { it.copy(loading = false) }
+                    }
+                }
             }
-                .flatMapLatest { params ->
-                    val (start, end) = params.customWindow
-                        ?: windowFor(params.timeRange)
-                    transactionRepository.observeFiltered(
-                        startInclusiveMs = start,
-                        endExclusiveMs = end,
-                        tagIds = params.tagIds.toList(),
-                        noteKeyword = params.keyword.ifBlank { null },
-                        accountFilter = params.accountFilter,
-                    )
-                }
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe filtered transactions", throwable)
-                    _uiState.update { it.copy(loading = false) }
-                }
-                .collect { transactions ->
-                    _uiState.update { it.copy(loading = false, transactions = transactions) }
-                }
         }
     }
 
-    /**
-     * 观察账户列表供账户筛选 chips 展示，账户增删改后实时刷新。
-     *
-     * 失效筛选自动回退：若当前筛选为 [AccountFilter.Specific] 且该账户已从列表消失（如被删除），
-     * 则将 [accountFilterFlow] 与 [TransactionManageUiState.accountFilter] 一并回退为
-     * [AccountFilter.All]，经 [combine] 触发重查，避免列表恒空死状态。
-     */
+    /** 账户删除时清除失效的筛选条件。 */
     private fun observeAccounts() {
         viewModelScope.launch {
             accountRepository.observeAccounts()
@@ -328,49 +325,32 @@ class TransactionManageViewModel @Inject constructor(
                     Log.w(TAG, "Failed to observe accounts", throwable)
                 }
                 .collect { accounts ->
-                    _uiState.update { it.copy(accounts = accounts) }
-                    val current = accountFilterFlow.value
-                    if (current is AccountFilter.Specific && accounts.none { it.id == current.accountId }) {
-                        accountFilterFlow.value = AccountFilter.All
-                        _uiState.update { it.copy(accountFilter = AccountFilter.All) }
+                    _uiState.update {
+                        val current = it.accountFilter
+                        val missing = current is AccountFilter.Specific && accounts.none { a -> a.id == current.accountId }
+                        it.copy(accounts = accounts, accountFilter = if (missing) AccountFilter.All else current)
                     }
                 }
         }
     }
 
-    /**
-     * 观察全部转账并解析转出/转入账户名，供转账 Tab 列表展示。
-     *
-     * 以 [TransferRepository.observeTransfers] 与 [AccountRepository.observeAccounts] 组合，
-     * 账户 id → 名称查不到（账户已删但 FK 未级联前的窗口）时回退「已删除账户」；
-     * 异常由 `.catch` 兜底并降级为空列表，取消异常直接重抛。
-     */
-    private fun observeTransfers() {
-        viewModelScope.launch {
-            combine(
-                transferRepository.observeTransfers(),
-                accountRepository.observeAccounts(),
-            ) { transfers, accounts ->
-                val nameById = accounts.associate { it.id to it.name }
-                transfers.map { transfer ->
-                    TransferRow(
-                        id = transfer.id,
-                        fromAccountName = nameById[transfer.fromAccountId] ?: "已删除账户",
-                        toAccountName = nameById[transfer.toAccountId] ?: "已删除账户",
-                        amountCents = transfer.amountCents,
-                        note = transfer.note,
-                        occurredAt = transfer.occurredAt,
-                    )
-                }
+    /** 账户重命名时仅刷新展示名，不重订阅转账 SQL。 */
+    private suspend fun collectTransfers(start: Long?, end: Long?, limit: Int) {
+        val names = uiState.map { it.accounts }.distinctUntilChanged().map { list -> list.associate { it.id to it.name } }
+        combine(transferRepository.observeFiltered(start, end, limit + 1), names) { rows, nameById ->
+            val visible = rows.take(limit).map { transfer ->
+                TransferRow(
+                    id = transfer.id,
+                    fromAccountName = nameById[transfer.fromAccountId] ?: "已删除账户",
+                    toAccountName = nameById[transfer.toAccountId] ?: "已删除账户",
+                    amountCents = transfer.amountCents,
+                    note = transfer.note,
+                    occurredAt = transfer.occurredAt,
+                )
             }
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe transfers", throwable)
-                    _uiState.update { it.copy(transfers = emptyList()) }
-                }
-                .collect { transfers ->
-                    _uiState.update { it.copy(transfers = transfers) }
-                }
+            visible to (rows.size > limit)
+        }.collect { (rows, more) ->
+            _uiState.update { it.copy(loading = false, transfers = rows, hasMore = more) }
         }
     }
 
@@ -394,14 +374,17 @@ class TransactionManageViewModel @Inject constructor(
         }
     }
 
-    /** 时间窗映射：ALL 不设边界，CUSTOM 由 [customWindowFlow] 覆盖，其余以当前日期计算窗口起点。 */
+    /** 半开区间以本地日历为准，排除下月或明日以后的交易。 */
     private fun windowFor(filter: TimeFilter): Pair<Long?, Long?> {
         val today = LocalDate.now()
         return when (filter) {
             TimeFilter.ALL -> null to null
-            TimeFilter.LAST_7_DAYS -> TimeWindows.lastNDaysStartMillis(today, 7) to null
-            TimeFilter.LAST_30_DAYS -> TimeWindows.lastNDaysStartMillis(today, 30) to null
-            TimeFilter.THIS_MONTH -> TimeWindows.monthStartMillis(today) to null
+            TimeFilter.LAST_7_DAYS, TimeFilter.LAST_30_DAYS -> {
+                val days = if (filter == TimeFilter.LAST_7_DAYS) 7 else 30
+                val tomorrow = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                TimeWindows.lastNDaysStartMillis(today, days) to tomorrow
+            }
+            TimeFilter.THIS_MONTH -> TimeWindows.monthStartMillis(today) to TimeWindows.nextMonthStartMillis(today)
             TimeFilter.CUSTOM -> null to null
         }
     }

@@ -125,6 +125,12 @@ class RecordTransferUseCaseTest {
 
         override fun observeTransfers(): Flow<List<Transfer>> = flowOf(emptyList())
 
+        override fun observeFiltered(
+            startInclusiveMs: Long?,
+            endExclusiveMs: Long?,
+            limit: Int,
+        ): Flow<List<Transfer>> = flowOf(emptyList())
+
         override suspend fun getById(id: Long): Transfer? = null
 
         override suspend fun updateTransfer(transfer: Transfer) = Unit

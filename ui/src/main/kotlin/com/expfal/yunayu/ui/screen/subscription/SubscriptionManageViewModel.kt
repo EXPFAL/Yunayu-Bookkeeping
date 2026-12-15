@@ -120,8 +120,15 @@ class SubscriptionManageViewModel @Inject constructor(
         }
     }
 
-    private suspend fun rememberLastUsedAccount() {
-        accountRepository.saveLastUsedAccountId(_uiState.value.selectedAccountId)
+    private suspend fun rememberLastUsedAccount(accountId: Long?) {
+        try {
+            accountRepository.saveLastUsedAccountId(accountId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 记账已经提交，不能因为偏好保存失败提示用户重新记账。
+            Log.w(TAG, "Failed to remember account", e)
+        }
     }
 
     fun addSubscription(
@@ -216,69 +223,48 @@ class SubscriptionManageViewModel @Inject constructor(
     }
 
     fun postCharge(subscriptionId: Long) {
-        if (_uiState.value.busy) return
-        _uiState.update { it.copy(busy = true, errorMessage = null) }
-        viewModelScope.launch {
-            val accountId = _uiState.value.selectedAccountId
-            runCatching { postSubscriptionChargeUseCase(subscriptionId, accountId) }
-                .onSuccess { result ->
-                    when (result) {
-                        is PostSubscriptionChargeResult.Success -> {
-                            rememberLastUsedAccount()
-                            _events.tryEmit(SubscriptionManageEvent.Posted(result.subscriptionName))
-                            _uiState.update { it.copy(busy = false) }
-                        }
-                        PostSubscriptionChargeResult.NotFound -> {
-                            _events.tryEmit(SubscriptionManageEvent.Failed("订阅不存在"))
-                            _uiState.update { it.copy(busy = false) }
-                        }
-                        PostSubscriptionChargeResult.NothingToPost -> {
-                            _events.tryEmit(SubscriptionManageEvent.Failed("当前没有待记的扣费"))
-                            _uiState.update { it.copy(busy = false) }
-                        }
-                    }
-                }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to post subscription charge", throwable)
-                    _events.tryEmit(SubscriptionManageEvent.Failed("记一笔失败，请重试"))
-                    _uiState.update { it.copy(busy = false) }
-                }
-        }
+        postCharges(listOf(subscriptionId), batch = false)
     }
 
     fun postAllDue() {
-        val due = _uiState.value.dueSubscriptions
-        if (due.isEmpty() || _uiState.value.busy) return
+        postCharges(_uiState.value.dueSubscriptions.map { it.id }, batch = true)
+    }
+
+    private fun postCharges(ids: List<Long>, batch: Boolean) {
+        if (ids.isEmpty() || _uiState.value.busy) return
+        val accountId = _uiState.value.selectedAccountId
         _uiState.update { it.copy(busy = true, errorMessage = null) }
         viewModelScope.launch {
-            val accountId = _uiState.value.selectedAccountId
             var posted = 0
-            runCatching {
-                due.forEach { subscription ->
-                    when (postSubscriptionChargeUseCase(subscription.id, accountId)) {
-                        is PostSubscriptionChargeResult.Success -> posted++
-                        PostSubscriptionChargeResult.NotFound,
-                        PostSubscriptionChargeResult.NothingToPost,
-                        -> Unit
+            var event: SubscriptionManageEvent = SubscriptionManageEvent.Failed("没有可记的订阅")
+            try {
+                for (id in ids) {
+                    when (val result = postSubscriptionChargeUseCase(id, accountId)) {
+                        is PostSubscriptionChargeResult.Success -> {
+                            posted++
+                            event = if (batch) {
+                                SubscriptionManageEvent.PostedAll(posted)
+                            } else {
+                                SubscriptionManageEvent.Posted(result.subscriptionName)
+                            }
+                        }
+                        PostSubscriptionChargeResult.NotFound ->
+                            if (!batch) event = SubscriptionManageEvent.Failed("订阅不存在")
+                        PostSubscriptionChargeResult.NothingToPost ->
+                            if (!batch) event = SubscriptionManageEvent.Failed("当前没有待记的扣费")
                     }
                 }
+                if (posted > 0) rememberLastUsedAccount(accountId)
+                _events.tryEmit(event)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to post subscription charge", e)
+                val message = if (posted == 0) "记一笔失败，请重试" else "已记 $posted 笔，其余未完成，请核对后再试"
+                _events.tryEmit(SubscriptionManageEvent.Failed(message))
+            } finally {
+                _uiState.update { it.copy(busy = false) }
             }
-                .onSuccess {
-                    if (posted > 0) {
-                        rememberLastUsedAccount()
-                        _events.tryEmit(SubscriptionManageEvent.PostedAll(posted))
-                    } else {
-                        _events.tryEmit(SubscriptionManageEvent.Failed("没有可记的订阅"))
-                    }
-                    _uiState.update { it.copy(busy = false) }
-                }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to post all due subscriptions", throwable)
-                    _events.tryEmit(SubscriptionManageEvent.Failed("批量记一笔失败，请重试"))
-                    _uiState.update { it.copy(busy = false) }
-                }
         }
     }
 

@@ -25,10 +25,11 @@ object ReportAdviceBuilder {
         spentInBudgetMonthCents: Long,
         elapsedDaysInMonth: Int,
         daysInMonth: Int,
+        periodClosed: Boolean = false,
     ): List<LocalInsight> {
         val advice = mutableListOf<LocalInsight>()
 
-        if (budgetCents > 0L) {
+        if (!periodClosed && budgetCents > 0L) {
             val elapsed = elapsedDaysInMonth.coerceAtLeast(1)
             val days = daysInMonth.coerceAtLeast(1)
             val calendarProgress = elapsed.toDouble() / days

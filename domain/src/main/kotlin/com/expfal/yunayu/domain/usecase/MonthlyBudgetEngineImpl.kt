@@ -1,5 +1,6 @@
 package com.expfal.yunayu.domain.usecase
 
+import com.expfal.yunayu.domain.model.BudgetTotals
 import com.expfal.yunayu.domain.model.IncomeTags
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
@@ -15,7 +16,7 @@ import java.time.temporal.ChronoUnit
  *
  * 算法与假设（详见各方法 KDoc）：
  * 1. 「当月」= `today` 所在的自然月，支出/抵消收入窗口为 `[当月 1 日 00:00, 下月 1 日 00:00)`。
- * 2. `spentCents` 复用 [TransactionRepository.observeExpenseSumBetween]（已排除收入）。
+ * 2. `spentCents` 取 [TransactionRepository.observeBudgetTotals] 中的月支出（已排除收入）。
  * 3. `budgetOffsetIncomeCents` 为当月收入中标签名不是 [IncomeTags.LIVING_ALLOWANCE_TAG] 的合计。
  * 4. `remainingCents = (月度预算 - 已花费 + 抵消收入).coerceAtLeast(0)`。
  * 5. `remainingDays = 距月末天数 + 1`（含今天），并钳制到至少 `1` 以防除零。
@@ -33,7 +34,7 @@ class MonthlyBudgetEngineImpl(
     /**
      * 观察 `today` 视角下的月度预算快照。
      *
-     * 由 [combine]（月度预算流 + 当月/本周支出 + 当月/本周抵消收入）实时推导。
+     * 由 [combine]（月度预算流 + 交易聚合流）实时推导。
      */
     override fun observeSnapshot(today: LocalDate): Flow<MonthlyBudgetSnapshot> {
         val monthStart = TimeWindows.monthStartMillis(today)
@@ -43,54 +44,37 @@ class MonthlyBudgetEngineImpl(
         val excluded = IncomeTags.LIVING_ALLOWANCE_TAG
         return combine(
             monthlyBudgetRepository.observeMonthlyBudgetCents(),
-            transactionRepository.observeExpenseSumBetween(monthStart, monthEnd),
-            transactionRepository.observeExpenseSumBetween(weekStart, weekEnd),
-            transactionRepository.observeIncomeSumExcludingTagBetween(monthStart, monthEnd, excluded),
-            transactionRepository.observeIncomeSumExcludingTagBetween(weekStart, weekEnd, excluded),
-        ) { budgetCents, spentCents, spentThisWeekCents, offsetIncomeCents, offsetIncomeThisWeekCents ->
-            buildSnapshot(
-                budgetCents = budgetCents,
-                spentCents = spentCents,
-                spentThisWeekCents = spentThisWeekCents,
-                offsetIncomeCents = offsetIncomeCents,
-                offsetIncomeThisWeekCents = offsetIncomeThisWeekCents,
-                today = today,
-            )
+            transactionRepository.observeBudgetTotals(monthStart, monthEnd, weekStart, weekEnd, excluded),
+        ) { budgetCents, totals ->
+            buildSnapshot(budgetCents, totals, today)
         }
     }
 
     /** 由月度预算、当月/本周已花费、当月/本周抵消收入与 `today` 组装快照。 */
     private fun buildSnapshot(
         budgetCents: Long,
-        spentCents: Long,
-        spentThisWeekCents: Long,
-        offsetIncomeCents: Long,
-        offsetIncomeThisWeekCents: Long,
+        totals: BudgetTotals,
         today: LocalDate,
     ): MonthlyBudgetSnapshot {
-        val remainingCents = (budgetCents - spentCents + offsetIncomeCents).coerceAtLeast(0L)
+        val remainingCents = (budgetCents - totals.spentCents + totals.offsetIncomeCents).coerceAtLeast(0L)
         val remainingDays =
             (ChronoUnit.DAYS.between(today, TimeWindows.monthEnd(today)).toInt() + 1)
                 .coerceAtLeast(MIN_REMAINING_DAYS)
-        val spentBeforeWeekCents = (spentCents - spentThisWeekCents).coerceAtLeast(0L)
-        val offsetBeforeWeekCents =
-            (offsetIncomeCents - offsetIncomeThisWeekCents).coerceAtLeast(0L)
-        val remainingAtWeekStart =
-            (budgetCents - spentBeforeWeekCents + offsetBeforeWeekCents).coerceAtLeast(0L)
+        val remainingAtWeekStart = (budgetCents + totals.netBeforeWeekCents).coerceAtLeast(0L)
         val daysFromWeekStart = TimeWindows.daysInMonthFromBudgetWeekStart(today)
         val daysOfWeekInMonth = TimeWindows.daysOfWeekInMonth(today)
         val weeklyQuotaCents = remainingAtWeekStart * daysOfWeekInMonth / daysFromWeekStart
         val weeklyRemainingCents =
-            (weeklyQuotaCents - spentThisWeekCents + offsetIncomeThisWeekCents).coerceAtLeast(0L)
+            (weeklyQuotaCents - totals.spentThisWeekCents + totals.offsetIncomeThisWeekCents).coerceAtLeast(0L)
         return MonthlyBudgetSnapshot(
             monthlyBudgetCents = budgetCents,
-            spentCents = spentCents,
+            spentCents = totals.spentCents,
             remainingCents = remainingCents,
             remainingDays = remainingDays,
             weeklyQuotaCents = weeklyQuotaCents,
-            spentThisWeekCents = spentThisWeekCents,
+            spentThisWeekCents = totals.spentThisWeekCents,
             weeklyRemainingCents = weeklyRemainingCents,
-            budgetOffsetIncomeCents = offsetIncomeCents,
+            budgetOffsetIncomeCents = totals.offsetIncomeCents,
         )
     }
 

@@ -374,6 +374,7 @@ class ApplyOrganizeUseCaseTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)

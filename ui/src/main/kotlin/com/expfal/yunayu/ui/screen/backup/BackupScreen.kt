@@ -28,11 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,9 +38,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -54,100 +49,44 @@ fun BackupScreen(
     viewModel: BackupViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var pendingExportJson by remember { mutableStateOf<String?>(null) }
-    var showImportConfirm by remember { mutableStateOf(false) }
-    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    var pendingImport by rememberSaveable { mutableStateOf<Uri?>(null) }
 
-    BackHandler(enabled = !uiState.busy, onBack = onBack)
+    BackHandler { if (!uiState.busy) onBack() }
 
     val createDoc = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
-        val json = pendingExportJson
-        pendingExportJson = null
-        if (uri == null || json == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: error("无法打开输出流")
-                }.isSuccess
-            }
-            if (ok) {
-                viewModel.onExportWritten()
-            } else {
-                viewModel.onExportWriteFailed("保存备份文件失败")
-            }
+        if (uri != null) {
+            viewModel.onExport { resolver.openOutputStream(uri, "wt") ?: error("无法打开输出文件") }
         }
     }
 
     val openDoc = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val text = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        input.readBytes().toString(Charsets.UTF_8)
-                    } ?: error("无法打开文件")
-                }.getOrElse { e ->
-                    viewModel.onExportWriteFailed("读取备份失败：${e.message ?: "未知错误"}")
-                    null
-                }
-            }
-            if (text != null) {
-                pendingImportJson = text
-                showImportConfirm = true
-            }
-        }
+        pendingImport = uri
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is BackupEvent.ExportReady -> {
-                    pendingExportJson = event.json
-                    val name = "yunayu-backup-" +
-                        LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + ".json"
-                    createDoc.launch(name)
-                }
-            }
-        }
-    }
-
-    if (showImportConfirm) {
+    pendingImport?.let { uri ->
         AlertDialog(
-            onDismissRequest = {
-                if (!uiState.busy) {
-                    showImportConfirm = false
-                    pendingImportJson = null
-                }
-            },
+            onDismissRequest = { pendingImport = null },
             title = { Text("确认恢复？") },
             text = {
-                Text("将替换本机全部账本数据。API Key 不会随备份恢复，需在「API 设置」里重填。")
+                Text("将替换本机全部账本数据。备份不含 API Key，本机 API 设置保持不变。")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val json = pendingImportJson
-                        showImportConfirm = false
-                        pendingImportJson = null
-                        if (json != null) viewModel.onImport(json)
+                        pendingImport = null
+                        viewModel.onImport { resolver.openInputStream(uri) ?: error("无法打开备份文件") }
                     },
                     enabled = !uiState.busy,
                 ) { Text("替换并恢复") }
             },
             dismissButton = {
                 TextButton(
-                    onClick = {
-                        showImportConfirm = false
-                        pendingImportJson = null
-                    },
+                    onClick = { pendingImport = null },
                     enabled = !uiState.busy,
                 ) { Text("取消") }
             },
@@ -184,7 +123,10 @@ fun BackupScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Button(
-                onClick = viewModel::onExport,
+                onClick = {
+                    val date = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                    createDoc.launch("yunayu-backup-$date.json")
+                },
                 enabled = !uiState.busy,
                 modifier = Modifier.fillMaxWidth(),
             ) {

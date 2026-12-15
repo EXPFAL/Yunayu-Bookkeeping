@@ -6,6 +6,7 @@ import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
+import com.expfal.yunayu.domain.nl.model.NlTransactionDraft
 import com.expfal.yunayu.domain.report.model.Report
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.repository.ReportRepository
@@ -14,10 +15,26 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** [AddTransactionUseCase] 的 JVM 单元测试（手写 fake 仓储 + coroutines-test）。 */
 class AddTransactionUseCaseTest {
+
+    @Test
+    fun `manual and parsed entries reject nonpositive amounts before any write`() = runTest {
+        val repository = FakeTransactionRepository()
+        val reports = FakeReportRepository()
+        val manual = AddTransactionUseCase(repository, reports)
+        val parsed = AddParsedTransactionUseCase(manual)
+        for (amount in listOf(0L, -1L)) {
+            assertTrue(runCatching { manual(amount, null) }.exceptionOrNull() is IllegalArgumentException)
+            val draft = NlTransactionDraft(amountCents = amount, occurredAtEpochMillis = 1L)
+            assertTrue(runCatching { parsed(draft) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(repository.added.isEmpty())
+        assertTrue(reports.invalidateCalls.isEmpty())
+    }
 
     @Test
     fun `creates expense transaction`() = runTest {
@@ -134,6 +151,7 @@ class AddTransactionUseCaseTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)

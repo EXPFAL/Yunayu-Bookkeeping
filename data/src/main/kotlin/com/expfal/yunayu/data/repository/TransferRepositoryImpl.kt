@@ -18,6 +18,14 @@ class TransferRepositoryImpl @Inject constructor(
     override fun observeTransfers(): Flow<List<Transfer>> =
         transferDao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
+    override fun observeFiltered(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        limit: Int,
+    ): Flow<List<Transfer>> =
+        transferDao.observeFiltered(startInclusiveMs, endExclusiveMs, limit)
+            .map { entities -> entities.map { it.toDomain() } }
+
     override suspend fun getById(id: Long): Transfer? =
         transferDao.getById(id)?.toDomain()
 

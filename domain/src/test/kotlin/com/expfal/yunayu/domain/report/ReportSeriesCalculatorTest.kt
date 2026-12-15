@@ -69,6 +69,17 @@ class ReportSeriesCalculatorTest {
     }
 
     @Test
+    fun `same name under different parents retains both changes`() {
+        val (increases, decreases) = ReportSeriesCalculator.categoryChanges(
+            current = listOf(CategoryExpense("资料", 900L, 1L), CategoryExpense("资料", 100L, 2L)),
+            previous = listOf(CategoryExpense("资料", 500L, 2L), CategoryExpense("旧名称", 300L, 1L)),
+        )
+        assertEquals("资料", increases.single().tagName)
+        assertEquals(600L, increases.single().deltaCents)
+        assertEquals(-400L, decreases.single().deltaCents)
+    }
+
+    @Test
     fun `expense extreme detection`() {
         val points = listOf(
             PeriodTotalsPoint("a", 0, 100),

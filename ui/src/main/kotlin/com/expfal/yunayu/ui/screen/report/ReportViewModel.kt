@@ -81,6 +81,18 @@ class ReportViewModel @Inject constructor(
 
     private var observeJob: Job? = null
     private var seriesJob: Job? = null
+    private var seriesVersion = 0L
+
+    private fun invalidateSeriesLoad() {
+        seriesVersion++
+        seriesJob?.cancel()
+        seriesJob = null
+    }
+
+    private fun isCurrentDetail(report: Report, version: Long): Boolean {
+        val state = _uiState.value
+        return version == seriesVersion && state.periodType == report.periodType && state.selectedPeriodKey == report.periodKey
+    }
 
     /** 是否已启动观察 / 补生成；首页可持有本 VM 但不做报告侧工作。 */
     private var started: Boolean = false
@@ -104,10 +116,12 @@ class ReportViewModel @Inject constructor(
     /** 切换周期类型并重新订阅对应列表；重复选择同一类型不做任何事。 */
     fun selectPeriodType(type: ReportPeriodType) {
         if (_uiState.value.periodType == type || type == ReportPeriodType.ANNUAL) return
-        seriesJob?.cancel()
+        invalidateSeriesLoad()
         _uiState.update {
             it.copy(
                 periodType = type,
+                reports = emptyList(),
+                loading = true,
                 selectedPeriodKey = null,
                 categoryDetail = null,
                 series = null,
@@ -143,7 +157,8 @@ class ReportViewModel @Inject constructor(
                 deepReadMessage = null,
             )
         }
-        seriesJob?.cancel()
+        invalidateSeriesLoad()
+        val version = seriesVersion
         val report = current.reports.firstOrNull { it.periodKey == periodKey } ?: run {
             _uiState.update { it.copy(seriesLoading = false) }
             return
@@ -156,12 +171,8 @@ class ReportViewModel @Inject constructor(
                 Log.e(TAG, "Failed to load series for ${report.periodKey}", e)
                 null
             }
-            _uiState.update {
-                if (it.selectedPeriodKey != periodKey) {
-                    it
-                } else {
-                    it.copy(series = snapshot, seriesLoading = false)
-                }
+            if (isCurrentDetail(report, version)) {
+                _uiState.update { it.copy(series = snapshot, seriesLoading = false) }
             }
         }
     }
@@ -209,10 +220,11 @@ class ReportViewModel @Inject constructor(
                 Log.e(TAG, "Failed to derive retry windows for ${report.periodType}/${report.periodKey}", e)
                 return
             }
+        val version = seriesVersion
         _uiState.update { it.copy(generating = true) }
         viewModelScope.launch {
             try {
-                generateReportUseCase(
+                val snapshot = generateReportUseCase(
                     periodType = report.periodType,
                     periodKey = report.periodKey,
                     windowStartMs = current.startInclusiveMs,
@@ -220,10 +232,9 @@ class ReportViewModel @Inject constructor(
                     prevWindowStartMs = previous.startInclusiveMs,
                     prevWindowEndMs = previous.endExclusiveMs,
                 )
-                if (_uiState.value.selectedPeriodKey == report.periodKey) {
-                    val snapshot = runCatching {
-                        loadReportSeriesUseCase(report.periodType, report.periodKey)
-                    }.getOrNull()
+                if (isCurrentDetail(report, version)) {
+                    // 生成成功后才替换同一次打开的详情；旧的独立趋势查询不得再覆盖它。
+                    invalidateSeriesLoad()
                     _uiState.update { it.copy(series = snapshot, seriesLoading = false) }
                 }
             } catch (e: CancellationException) {

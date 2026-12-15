@@ -1,22 +1,13 @@
 package com.expfal.yunayu.domain.usecase
 
-import com.expfal.yunayu.domain.model.AccountFilter
-import com.expfal.yunayu.domain.model.CategoryExpense
-import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TagDeleteImpact
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
-import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.model.advanceDueAt
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TagRepository
-import com.expfal.yunayu.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -42,31 +33,29 @@ class PostSubscriptionChargeUseCaseTest {
         )
         val subscriptionRepo = FakeSubscriptionRepository(subscription)
         val tagRepo = FakeTagRepository(studyRootId = 10L, subscriptionTagId = 11L)
-        val transactionRepo = FakeTransactionRepository()
-        val useCase = PostSubscriptionChargeUseCase(
-            subscriptionRepo,
-            tagRepo,
-            AddTransactionUseCase(transactionRepo, FakeReportRepository()),
-        )
+        val useCase = PostSubscriptionChargeUseCase(subscriptionRepo, tagRepo)
 
         val result = useCase(1L, accountId = 9L)
 
         assertTrue(result is PostSubscriptionChargeResult.Success)
-        val tx = transactionRepo.added.single()
+        val tx = subscriptionRepo.added.single()
         assertEquals(9L, tx.accountId)
         assertEquals(3_000L, tx.amountCents)
         assertEquals(11L, tx.tagId)
         assertEquals(TransactionType.EXPENSE, tx.type)
         assertEquals(startAt, tx.occurredAt)
         assertTrue(tx.note!!.contains("Netflix"))
-        val updated = subscriptionRepo.lastUpdated!!
-        assertEquals(startAt, updated.billingStartAt)
-        assertEquals(startAt, updated.lastPostedDueAt)
-        assertEquals(
-            SubscriptionBillingCycle.MONTHLY.advanceDueAt(startAt, zoneId),
-            updated.nextChargeDueAt(zoneId),
-        )
-        assertTrue(updated.lastPostedAt != null)
+        assertEquals(subscription, subscriptionRepo.expected)
+        assertEquals(startAt, subscriptionRepo.dueAt)
+    }
+
+    @Test
+    fun `stale charge rejected by repository is not reported as a success`() = runTest {
+        val repo = FakeSubscriptionRepository(Subscription(1L, "会员", 300L, SubscriptionBillingCycle.MONTHLY))
+        repo.conflict = true
+        val useCase = PostSubscriptionChargeUseCase(repo, FakeTagRepository(10L, 11L))
+        assertEquals(PostSubscriptionChargeResult.NothingToPost, useCase(1L))
+        assertTrue(repo.added.isEmpty())
     }
 
     @Test
@@ -74,7 +63,6 @@ class PostSubscriptionChargeUseCaseTest {
         val useCase = PostSubscriptionChargeUseCase(
             FakeSubscriptionRepository(null),
             FakeTagRepository(10L, 11L),
-            AddTransactionUseCase(FakeTransactionRepository(), FakeReportRepository()),
         )
 
         assertEquals(PostSubscriptionChargeResult.NotFound, useCase(99L))
@@ -82,7 +70,10 @@ class PostSubscriptionChargeUseCaseTest {
 
     private class FakeSubscriptionRepository(initial: Subscription?) : SubscriptionRepository {
         var stored: Subscription? = initial
-        var lastUpdated: Subscription? = null
+        val added = mutableListOf<Transaction>()
+        var expected: Subscription? = null
+        var dueAt: Long? = null
+        var conflict = false
 
         override fun observeAll(): Flow<List<Subscription>> = flowOf(listOfNotNull(stored))
 
@@ -90,9 +81,14 @@ class PostSubscriptionChargeUseCaseTest {
 
         override suspend fun add(subscription: Subscription): Long = 0L
 
-        override suspend fun update(subscription: Subscription) {
-            lastUpdated = subscription
-            stored = subscription
+        override suspend fun update(subscription: Subscription) = error("must commit atomically")
+
+        override suspend fun postCharge(expected: Subscription, dueAt: Long, expense: Transaction): Long? {
+            if (conflict) return null
+            this.expected = expected
+            this.dueAt = dueAt
+            added += expense
+            return added.size.toLong()
         }
 
         override suspend fun delete(id: Long) = Unit
@@ -127,68 +123,5 @@ class PostSubscriptionChargeUseCaseTest {
         override suspend fun deleteTag(tagId: Long) = Unit
 
         override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
-    }
-
-    private class FakeTransactionRepository : TransactionRepository {
-        val added = mutableListOf<Transaction>()
-
-        override suspend fun add(transaction: Transaction): Long {
-            added += transaction
-            return added.size.toLong()
-        }
-
-        override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
-        override fun observeIncomeSumExcludingTagBetween(
-            startInclusiveMs: Long,
-            endExclusiveMs: Long,
-            excludedTagName: String,
-        ): Flow<Long> = flowOf(0L)
-
-        override fun observeHeldCents(): Flow<Long> = flowOf(0L)
-
-        override suspend fun getWindowTotals(startInclusiveMs: Long, endExclusiveMs: Long): WindowTotals = error("unused")
-
-        override suspend fun getExpenseByCategory(startInclusiveMs: Long, endExclusiveMs: Long): List<CategoryExpense> = error("unused")
-
-        override fun observeRecent(limit: Int): Flow<List<RecentTransaction>> = error("unused")
-
-        override fun observeFiltered(
-            startInclusiveMs: Long?,
-            endExclusiveMs: Long?,
-            tagIds: List<Long>,
-            noteKeyword: String?,
-            accountFilter: AccountFilter,
-        ): Flow<List<RecentTransaction>> = error("unused")
-
-        override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
-
-        override suspend fun getUncategorized(): List<RecentTransaction> = error("unused")
-
-        override suspend fun assignTags(assignments: Map<Long, List<Long>>) = Unit
-
-        override suspend fun getOccurredAtsByTagIds(tagIds: List<Long>): List<Long> = emptyList()
-
-        override suspend fun getById(id: Long): Transaction? = null
-
-        override suspend fun updateTransaction(transaction: Transaction) = Unit
-
-        override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
-
-        override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
-
-        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
-    }
-
-    private class FakeReportRepository : ReportRepository {
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-        override suspend fun getByKey(type: ReportPeriodType, periodKey: String): Report? = null
-        override suspend fun upsert(report: Report) = Unit
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) = Unit
     }
 }

@@ -142,23 +142,26 @@ private fun ManageTabContent(
     onEditTransaction: (Long) -> Unit,
     onEditTransfer: (Long) -> Unit,
 ) {
+    TimeFilterRow(uiState.timeRange, viewModel::selectTimeRange)
+    Spacer(Modifier.height(8.dp))
+    val loadMore = if (uiState.hasMore) viewModel::loadMore else null
     if (uiState.tab == ManageTab.TRANSFERS) {
         when {
+            uiState.loading -> LoadingState()
             uiState.transfers.isEmpty() -> EmptyTransferState()
             else -> TransferList(
                 transfers = uiState.transfers,
+                onLoadMore = loadMore,
                 onDeleteRequest = viewModel::requestDeleteTransfer,
                 onEditRequest = onEditTransfer,
             )
         }
     } else {
         FilterSection(
-            timeRange = uiState.timeRange,
             selectedTagIds = uiState.selectedTagIds,
             keyword = uiState.keyword,
             accounts = uiState.accounts,
             accountFilter = uiState.accountFilter,
-            onTimeRangeSelect = viewModel::selectTimeRange,
             onAccountFilterSelect = viewModel::selectAccountFilter,
             onOpenTagSheet = onOpenTagSheet,
             onKeywordChange = viewModel::onKeywordChange,
@@ -169,6 +172,7 @@ private fun ManageTabContent(
             uiState.transactions.isEmpty() -> EmptyState(hasActiveFilter = hasActiveFilter(uiState))
             else -> TransactionList(
                 transactions = uiState.transactions,
+                onLoadMore = loadMore,
                 onDeleteRequest = viewModel::requestDelete,
                 onEditRequest = { onEditTransaction(it.id) },
             )
@@ -296,42 +300,40 @@ private fun OrganizeAction(
     }
 }
 
-/** 时间 / 账户 / 标签 / 备注四组筛选区。 */
+/** 收支与转账共享时间窗口，两边都能看见和切换。 */
+@Composable
+private fun TimeFilterRow(
+    timeRange: TimeFilter,
+    onTimeRangeSelect: (TimeFilter) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TimeFilter.entries.filter { it != TimeFilter.CUSTOM }.forEach { filter ->
+            FilterChip(
+                selected = timeRange == filter,
+                onClick = { onTimeRangeSelect(filter) },
+                label = { Text(filter.label()) },
+            )
+        }
+        if (timeRange == TimeFilter.CUSTOM) {
+            FilterChip(selected = true, onClick = {}, label = { Text("报告时段") })
+        }
+    }
+}
+
 @Composable
 private fun FilterSection(
-    timeRange: TimeFilter,
     selectedTagIds: Set<Long>,
     keyword: String,
     accounts: List<Account>,
     accountFilter: AccountFilter,
-    onTimeRangeSelect: (TimeFilter) -> Unit,
     onAccountFilterSelect: (AccountFilter) -> Unit,
     onOpenTagSheet: () -> Unit,
     onKeywordChange: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TimeFilter.entries.filter { it != TimeFilter.CUSTOM }.forEach { filter ->
-                FilterChip(
-                    selected = timeRange == filter,
-                    onClick = { onTimeRangeSelect(filter) },
-                    label = { Text(filter.label()) },
-                )
-            }
-            if (timeRange == TimeFilter.CUSTOM) {
-                FilterChip(
-                    selected = true,
-                    onClick = {},
-                    label = { Text("报告时段") },
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
         AccountFilterRow(
             accounts = accounts,
             selected = accountFilter,
@@ -441,6 +443,7 @@ private fun TagFilterSheet(
 @Composable
 private fun TransactionList(
     transactions: List<RecentTransaction>,
+    onLoadMore: (() -> Unit)?,
     onDeleteRequest: (RecentTransaction) -> Unit,
     onEditRequest: (RecentTransaction) -> Unit,
 ) {
@@ -460,7 +463,13 @@ private fun TransactionList(
                 },
             )
         }
+        if (onLoadMore != null) item { LoadMoreButton(onLoadMore) }
     }
+}
+
+@Composable
+private fun LoadMoreButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text("加载更早的记录") }
 }
 
 /** 删除二次确认弹窗：删除用错误色突出。 */
@@ -482,7 +491,7 @@ private fun DeleteTransactionDialog(
     )
 }
 
-/** 顶部「收支 / 转账」Tab 切换；转账 Tab 下筛选区不渲染。 */
+/** 顶部「收支 / 转账」Tab 切换。 */
 @Composable
 private fun ManageTabRow(
     selected: ManageTab,
@@ -506,6 +515,7 @@ private fun ManageTabRow(
 @Composable
 private fun TransferList(
     transfers: List<TransferRow>,
+    onLoadMore: (() -> Unit)?,
     onDeleteRequest: (TransferRow) -> Unit,
     onEditRequest: (Long) -> Unit,
 ) {
@@ -517,6 +527,7 @@ private fun TransferList(
                 onEdit = { onEditRequest(transfer.id) },
             )
         }
+        if (onLoadMore != null) item { LoadMoreButton(onLoadMore) }
     }
 }
 

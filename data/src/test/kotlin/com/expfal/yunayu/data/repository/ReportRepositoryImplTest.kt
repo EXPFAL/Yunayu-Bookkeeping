@@ -8,6 +8,7 @@ import com.expfal.yunayu.domain.report.model.LocalInsightKind
 import com.expfal.yunayu.domain.report.model.Report
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.report.model.ReportStatus
+import com.expfal.yunayu.domain.util.TimeWindows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -19,6 +20,34 @@ import org.junit.jupiter.api.Test
 
 /** [ReportRepositoryImpl] 的 JVM 单元测试（手写 fake DAO + coroutines-test）。 */
 class ReportRepositoryImplTest {
+
+    @Test
+    fun `backfill invalidates six weeks and months but only two years across new year`() = runTest {
+        val dao = FakeReportDao()
+        val repository = ReportRepositoryImpl(dao)
+        val epoch = TimeWindows.yearWindow(2025).endExclusiveMs - 1L
+        val expected = listOf(
+            epoch,
+            TimeWindows.weekWindowByKey("2026-W07").startInclusiveMs,
+            TimeWindows.monthWindowByKey("2026-06").startInclusiveMs,
+            TimeWindows.yearWindow(2027).startInclusiveMs,
+        )
+        repository.invalidateWhereWindowContains(epoch)
+        assertEquals(listOf(expected), dao.invalidateCalls)
+        dao.invalidateCalls.clear()
+        repository.invalidateWhereAnyWindowContains(listOf(epoch, epoch, epoch + 1))
+        assertEquals(2, dao.invalidateCalls.size)
+        assertEquals(expected, dao.invalidateCalls.first())
+        assertEquals(
+            listOf(
+                epoch + 1,
+                expected[1],
+                TimeWindows.monthWindowByKey("2026-07").startInclusiveMs,
+                TimeWindows.yearWindow(2028).startInclusiveMs,
+            ),
+            dao.invalidateCalls.last(),
+        )
+    }
 
     @Test
     fun `upsert maps report fields to entity with engine and version`() = runTest {
@@ -321,7 +350,7 @@ class ReportRepositoryImplTest {
         val upserted = mutableListOf<ReportEntity>()
         var observeResult: Flow<List<ReportEntity>> = flowOf(emptyList())
         var getByKeyResult: ReportEntity? = null
-        val invalidateCalls = mutableListOf<Long>()
+        val invalidateCalls = mutableListOf<List<Long>>()
 
         override fun observeByType(type: String): Flow<List<ReportEntity>> = observeResult
 
@@ -342,8 +371,8 @@ class ReportRepositoryImplTest {
             upserted.clear()
         }
 
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidateCalls += epochMillis
+        override suspend fun invalidateDependentReports(epochMillis: Long, weekEnd: Long, monthEnd: Long, yearEnd: Long) {
+            invalidateCalls += listOf(epochMillis, weekEnd, monthEnd, yearEnd)
         }
     }
 }

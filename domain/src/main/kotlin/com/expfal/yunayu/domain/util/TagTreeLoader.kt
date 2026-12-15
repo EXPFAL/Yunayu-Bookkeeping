@@ -20,21 +20,16 @@ object TagTreeLoader {
         rootFilter: ((Tag) -> Boolean)? = null,
         onChildFailure: (rootId: Long, throwable: Throwable) -> Unit = { _, _ -> },
     ): Map<Tag, List<Tag>> {
-        val roots = tagRepository.getChildren(parentId = null)
-            .let { list -> rootFilter?.let { list.filter(it) } ?: list }
-        return roots.associateWith { root ->
-            runCatching { tagRepository.getChildren(parentId = root.id) }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    onChildFailure(root.id, throwable)
-                }
-                .getOrDefault(emptyList())
-        }
+        val all = runCatching { tagRepository.getAll() }
+            .onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                onChildFailure(-1L, throwable)
+            }
+            .getOrDefault(emptyList())
+        val grouped = all.groupBy { it.parentId }
+        val roots = grouped[null].orEmpty()
+        return (rootFilter?.let { roots.filter(it) } ?: roots).associateWith { grouped[it.id].orEmpty() }
     }
-
-    /** 根 id → 根名，供「父·子」展示。 */
-    suspend fun loadRootNameById(tagRepository: TagRepository): Map<Long, String> =
-        tagRepository.getChildren(parentId = null).associate { it.id to it.name }
 
     /**
      * 标签展示名：根或父名缺失时返回自身名；子标签返回「父·子」。

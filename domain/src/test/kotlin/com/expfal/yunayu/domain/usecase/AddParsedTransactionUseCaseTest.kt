@@ -23,7 +23,7 @@ class AddParsedTransactionUseCaseTest {
     @Test
     fun `maps draft fields to transaction`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddParsedTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddParsedTransactionUseCase(AddTransactionUseCase(repository, FakeReportRepository()))
 
         useCase(
             NlTransactionDraft(
@@ -49,7 +49,7 @@ class AddParsedTransactionUseCaseTest {
     @Test
     fun `preserves income type and null note and tagId`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddParsedTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddParsedTransactionUseCase(AddTransactionUseCase(repository, FakeReportRepository()))
 
         useCase(
             NlTransactionDraft(
@@ -71,7 +71,7 @@ class AddParsedTransactionUseCaseTest {
     @Test
     fun `delegates to repository exactly once and returns its result`() = runTest {
         val repository = FakeTransactionRepository().apply { nextId = 42L }
-        val useCase = AddParsedTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddParsedTransactionUseCase(AddTransactionUseCase(repository, FakeReportRepository()))
 
         val id = useCase(NlTransactionDraft(amountCents = 500L, occurredAtEpochMillis = 2L))
 
@@ -127,6 +127,7 @@ class AddParsedTransactionUseCaseTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
