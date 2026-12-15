@@ -56,6 +56,8 @@ class ReportViewModelTest {
             )
         }
         val viewModel = newViewModel(repo, FakeTransactionRepository())
+        viewModel.ensureStarted()
+        runCurrent()
 
         assertEquals(ReportPeriodType.WEEKLY, viewModel.uiState.value.periodType)
         assertEquals(listOf(weekKey), viewModel.uiState.value.reports.map { it.periodKey })
@@ -202,6 +204,7 @@ class ReportViewModelTest {
             budgetCents = 100_000L,
             budgetSnapshot = snap,
         )
+        viewModel.ensureStarted()
         runCurrent()
         assertEquals(100_000L, viewModel.uiState.value.budgetCents)
         assertEquals(15_000L, viewModel.uiState.value.budgetSnapshot?.weeklyRemainingCents)
