@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.ui.component.AccountChipsRow
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
 import com.expfal.yunayu.ui.screen.quickadd.NumberPad
 import com.expfal.yunayu.ui.util.formatCents
@@ -166,7 +167,7 @@ fun EditTransactionScreen(
                             onSelectTag = viewModel::onSelectTag,
                             onOpenTagPicker = { showTagPicker = true },
                         )
-                        EditAccountChipsRow(
+                        AccountChipsRow(
                             accounts = uiState.accounts,
                             selectedAccountId = uiState.selectedAccountId,
                             onSelect = viewModel::onSelectAccount,

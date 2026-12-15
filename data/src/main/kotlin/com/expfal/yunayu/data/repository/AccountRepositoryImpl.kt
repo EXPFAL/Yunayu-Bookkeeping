@@ -149,6 +149,9 @@ class AccountRepositoryImpl @Inject constructor(
             affectedTransferCount = transferDao.countByAccountId(id),
         )
 
+    override suspend fun getTransactionCounts(): Map<Long, Int> =
+        transactionDao.countGroupedByAccountId().associate { it.accountId to it.cnt }
+
     override suspend fun deleteAccount(id: Long) {
         accountDao.deleteById(id)
     }

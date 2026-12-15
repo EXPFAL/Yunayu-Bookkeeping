@@ -17,6 +17,7 @@ import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.AddParsedTransactionUseCase
 import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
 import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
+import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.util.appendAmountDigit
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
 import javax.inject.Inject
 
 /** 「3秒极速记账」快捷录入的 UI 状态快照。 */
@@ -81,8 +83,12 @@ data class QuickAddUiState(
 /** 快捷录入对外暴露的一次性事件。 */
 sealed interface QuickAddEvent {
 
-    /** 记账成功，提示 UI 关闭弹层并触发震动反馈。 */
-    data object Saved : QuickAddEvent
+    /**
+     * 记账成功，提示 UI 展示反馈并关闭页面。
+     *
+     * @param weekRemainingCents 保存后「本周还可花」（分）；快照读取失败时为 `null`。
+     */
+    data class Saved(val weekRemainingCents: Long?) : QuickAddEvent
 
     /** 记账失败，提示 UI 温和反馈「刚才没记上」。 */
     data object SaveFailed : QuickAddEvent
@@ -107,6 +113,7 @@ class QuickAddViewModel @Inject constructor(
     private val addParsedTransactionUseCase: AddParsedTransactionUseCase,
     private val recordTransferUseCase: RecordTransferUseCase,
     private val suggestTagsFromNoteUseCase: SuggestTagsFromNoteUseCase,
+    private val monthlyBudgetEngine: MonthlyBudgetEngine,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(QuickAddUiState())
@@ -501,7 +508,7 @@ class QuickAddViewModel @Inject constructor(
             }.onSuccess {
                 nlConfirmPending = false
                 tagChosenByUser = false
-                _events.tryEmit(QuickAddEvent.Saved)
+                _events.tryEmit(QuickAddEvent.Saved(weekRemainingCents = currentWeekRemainingCents()))
                 _uiState.update { state ->
                     state.copy(
                         amountText = "",
@@ -559,7 +566,7 @@ class QuickAddViewModel @Inject constructor(
                     note = note,
                 )
             }.onSuccess {
-                _events.tryEmit(QuickAddEvent.Saved)
+                _events.tryEmit(QuickAddEvent.Saved(weekRemainingCents = currentWeekRemainingCents()))
                 _uiState.update { current ->
                     current.copy(
                         amountText = "",
@@ -722,7 +729,7 @@ class QuickAddViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { addParsedTransactionUseCase(finalDraft) }
                 .onSuccess {
-                    _events.tryEmit(QuickAddEvent.Saved)
+                    _events.tryEmit(QuickAddEvent.Saved(weekRemainingCents = currentWeekRemainingCents()))
                     _uiState.update { current ->
                         current.copy(
                             amountText = "",
@@ -760,6 +767,20 @@ class QuickAddViewModel @Inject constructor(
                 }
         }
     }
+
+    /**
+     * 读取当前本周还可花（分）；快照失败时返回 `null`，不阻塞 Saved 事件。
+     * [CancellationException] 直接重抛。
+     */
+    private suspend fun currentWeekRemainingCents(): Long? =
+        runCatching {
+            monthlyBudgetEngine.observeSnapshot(LocalDate.now()).first().weeklyRemainingCents
+        }
+            .onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                Log.w(TAG, "Failed to read weekly remaining after save", throwable)
+            }
+            .getOrNull()
 
     companion object {
         /** 日志标签。 */

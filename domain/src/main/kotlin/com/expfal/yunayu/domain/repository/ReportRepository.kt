@@ -23,4 +23,15 @@ interface ReportRepository {
      * 因此单次调用同时命中周报、月报与年报。
      */
     suspend fun invalidateWhereWindowContains(epochMillis: Long)
+
+    /**
+     * 批量将窗口覆盖任一 [epochs] 的报告标脏为 STALE。
+     *
+     * 默认对去重后的时间戳逐个调用 [invalidateWhereWindowContains]；生产实现可在同一事务内批量执行。
+     */
+    suspend fun invalidateWhereAnyWindowContains(epochs: Collection<Long>) {
+        for (epoch in epochs.distinct()) {
+            invalidateWhereWindowContains(epoch)
+        }
+    }
 }

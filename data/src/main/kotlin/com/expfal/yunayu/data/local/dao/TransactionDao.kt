@@ -62,6 +62,18 @@ interface TransactionDao {
         @ColumnInfo(name = "balance_cents") val balanceCents: Long,
     )
 
+    /** 按标签聚合的交易计数行。 */
+    data class TagTransactionCountRow(
+        @ColumnInfo(name = "tag_id") val tagId: Long,
+        @ColumnInfo(name = "cnt") val cnt: Int,
+    )
+
+    /** 按账户聚合的交易计数行（不含未指定账户）。 */
+    data class AccountTransactionCountRow(
+        @ColumnInfo(name = "account_id") val accountId: Long,
+        @ColumnInfo(name = "cnt") val cnt: Int,
+    )
+
     @Insert
     suspend fun insert(transaction: TransactionEntity): Long
 
@@ -121,6 +133,23 @@ interface TransactionDao {
     )
     fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long>
 
+    /**
+     * 观察时间窗内收入总额（分），排除标签名为 [excludedTagName] 的收入；
+     * 未挂标签的收入计入。无匹配行时返回 0。
+     */
+    @Query(
+        "SELECT COALESCE(SUM(t.amount_cents), 0) FROM transactions t " +
+            "LEFT JOIN tags tag ON tag.id = t.tag_id " +
+            "WHERE t.occurred_at >= :startInclusiveMs AND t.occurred_at < :endExclusiveMs " +
+            "AND t.type = 'INCOME' " +
+            "AND (tag.name IS NULL OR tag.name != :excludedTagName)",
+    )
+    fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long>
+
     /** 观察持有资金（分）= 累计收入 − 累计支出（全历史），无交易时返回 0。 */
     @Query(
         "SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount_cents ELSE -amount_cents END), 0) " +
@@ -166,6 +195,22 @@ interface TransactionDao {
             "AND occurred_at >= :startInclusiveMs AND occurred_at < :endExclusiveMs",
     )
     suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long?
+
+    /**
+     * 时间窗内交易摘要（含标签名、图标与账户名），按发生时间倒序；
+     * 供报告本地洞察做生活方式启发式。
+     */
+    @Query(
+        "SELECT t.*, tag.name AS tag_name, tag.icon AS tag_icon, acc.name AS account_name " +
+            "FROM transactions t LEFT JOIN tags tag ON tag.id = t.tag_id " +
+            "LEFT JOIN accounts acc ON acc.id = t.account_id " +
+            "WHERE t.occurred_at >= :startInclusiveMs AND t.occurred_at < :endExclusiveMs " +
+            "ORDER BY t.occurred_at DESC, t.id DESC",
+    )
+    suspend fun getBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<RecentTransactionRow>
 
     /** 观察最近 [limit] 笔交易（含标签名、图标与账户名），按发生时间倒序。 */
     @Query(
@@ -228,6 +273,13 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE tag_id IN (:tagIds)")
     suspend fun countByTagIds(tagIds: List<Long>): Int
 
+    /** 按标签分组统计交易数（合并候选等批量场景）；无交易的 tagId 不出现。 */
+    @Query(
+        "SELECT tag_id AS tag_id, COUNT(*) AS cnt FROM transactions " +
+            "WHERE tag_id IN (:tagIds) GROUP BY tag_id",
+    )
+    suspend fun countGroupedByTagIds(tagIds: List<Long>): List<TagTransactionCountRow>
+
     /** 观察未分类交易数（未挂任何标签），供整理功能入口角标展示。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE tag_id IS NULL")
     fun observeUncategorizedCount(): Flow<Int>
@@ -282,4 +334,11 @@ interface TransactionDao {
     /** 统计挂在一个账户下的交易数（删除影响面提示）。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE account_id = :accountId")
     suspend fun countByAccountId(accountId: Long): Int
+
+    /** 按账户分组统计交易数（账户管理列表）；未指定账户（NULL）不计入。 */
+    @Query(
+        "SELECT account_id AS account_id, COUNT(*) AS cnt FROM transactions " +
+            "WHERE account_id IS NOT NULL GROUP BY account_id",
+    )
+    suspend fun countGroupedByAccountId(): List<AccountTransactionCountRow>
 }

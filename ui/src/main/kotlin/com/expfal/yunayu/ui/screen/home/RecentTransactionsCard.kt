@@ -18,6 +18,7 @@ fun RecentTransactionsCard(
     uiState: HomeUiState,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    onTransactionClick: ((Long) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         when {
@@ -33,7 +34,10 @@ fun RecentTransactionsCard(
             )
             else -> LazyColumn(state = listState, modifier = Modifier.fillMaxWidth()) {
                 items(uiState.recent, key = { it.id }) { transaction ->
-                    TransactionRow(transaction)
+                    TransactionRow(
+                        transaction = transaction,
+                        onClick = onTransactionClick?.let { click -> { click(transaction.id) } },
+                    )
                 }
             }
         }

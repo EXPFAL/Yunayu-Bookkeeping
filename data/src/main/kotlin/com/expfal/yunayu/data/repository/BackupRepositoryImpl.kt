@@ -1,5 +1,6 @@
 package com.expfal.yunayu.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.expfal.yunayu.data.local.YunayuDatabase
 import com.expfal.yunayu.data.local.dao.AccountDao
@@ -67,43 +68,78 @@ class BackupRepositoryImpl @Inject constructor(
     }
 
     override suspend fun replaceWithSnapshot(backup: LedgerBackup) {
-        database.withTransaction {
-            // 先清子表再清父表，避免 FK 失败
-            transactionDao.deleteAll()
-            transferDao.deleteAll()
-            reportDao.deleteAll()
-            subscriptionDao.deleteAll()
-            tagDao.deleteAll()
-            accountDao.deleteAll()
+        // DataStore 与 Room 无法共事务：先快照旧偏好 → 写新偏好 → 再替换 Room；
+        // Room 失败则恢复旧偏好。崩溃窗口（偏好已新、Room 未完成）仍可能留下 prefs≠库，
+        // 属跨存储固有限制；回滚失败会打日志并以 suppressed 挂到原异常上再抛出。
+        val oldBudget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
+        val oldLastUsedAccountId = accountRepository.observeLastUsedAccountId().first()
+        val oldReminderKeys = notificationPreferencesRepository.getSubscriptionReminderKeys()
 
-            if (backup.accounts.isNotEmpty()) {
-                accountDao.insertAll(backup.accounts.map { it.toEntity() })
-            }
-            // 根标签先于子标签
-            val roots = backup.tags.filter { it.parentId == null }
-            val children = backup.tags.filter { it.parentId != null }
-            if (roots.isNotEmpty()) {
-                tagDao.insertAll(roots.map { it.toEntity() })
-            }
-            if (children.isNotEmpty()) {
-                tagDao.insertAll(children.map { it.toEntity() })
-            }
-            if (backup.transactions.isNotEmpty()) {
-                transactionDao.insertAll(backup.transactions.map { it.toEntity() })
-            }
-            if (backup.transfers.isNotEmpty()) {
-                transferDao.insertAll(backup.transfers.map { it.toEntity() })
-            }
-            if (backup.subscriptions.isNotEmpty()) {
-                subscriptionDao.insertAll(backup.subscriptions.map { it.toEntity() })
-            }
-            if (backup.reports.isNotEmpty()) {
-                reportDao.insertAll(backup.reports.map { it.toEntity() })
-            }
-        }
         monthlyBudgetRepository.saveMonthlyBudgetCents(backup.monthlyBudgetCents)
         accountRepository.saveLastUsedAccountId(backup.lastUsedAccountId)
         notificationPreferencesRepository.replaceSubscriptionReminderKeys(backup.subscriptionReminderKeys)
+
+        try {
+            database.withTransaction {
+                // 先清子表再清父表，避免 FK 失败
+                transactionDao.deleteAll()
+                transferDao.deleteAll()
+                reportDao.deleteAll()
+                subscriptionDao.deleteAll()
+                tagDao.deleteAll()
+                accountDao.deleteAll()
+
+                if (backup.accounts.isNotEmpty()) {
+                    accountDao.insertAll(backup.accounts.map { it.toEntity() })
+                }
+                insertTagsTopologically(backup.tags)
+                if (backup.transactions.isNotEmpty()) {
+                    transactionDao.insertAll(backup.transactions.map { it.toEntity() })
+                }
+                if (backup.transfers.isNotEmpty()) {
+                    transferDao.insertAll(backup.transfers.map { it.toEntity() })
+                }
+                if (backup.subscriptions.isNotEmpty()) {
+                    subscriptionDao.insertAll(backup.subscriptions.map { it.toEntity() })
+                }
+                if (backup.reports.isNotEmpty()) {
+                    reportDao.insertAll(backup.reports.map { it.toEntity() })
+                }
+            }
+        } catch (error: Throwable) {
+            runCatching {
+                monthlyBudgetRepository.saveMonthlyBudgetCents(oldBudget)
+                accountRepository.saveLastUsedAccountId(oldLastUsedAccountId)
+                notificationPreferencesRepository.replaceSubscriptionReminderKeys(oldReminderKeys)
+            }.onFailure { rollbackError ->
+                Log.e(TAG, "Failed to roll back prefs after Room replace failure", rollbackError)
+                error.addSuppressed(rollbackError)
+            }
+            throw error
+        }
+    }
+
+    /**
+     * 按父子拓扑分层插入标签：每轮插入 `parentId == null` 或父已插入的节点，直到清空。
+     * 若仍有剩余（环或缺失父），抛 [IllegalStateException]。
+     */
+    private suspend fun insertTagsTopologically(tags: List<BackupTag>) {
+        if (tags.isEmpty()) return
+        val remaining = tags.toMutableList()
+        val insertedIds = mutableSetOf<Long>()
+        while (remaining.isNotEmpty()) {
+            val layer = remaining.filter { tag ->
+                tag.parentId == null || tag.parentId in insertedIds
+            }
+            if (layer.isEmpty()) {
+                throw IllegalStateException(
+                    "backup tags contain a cycle or missing parent; remaining ids=${remaining.map { it.id }}",
+                )
+            }
+            tagDao.insertAll(layer.map { it.toEntity() })
+            insertedIds += layer.map { it.id }
+            remaining.removeAll(layer.toSet())
+        }
     }
 
     private fun AccountEntity.toBackup() = BackupAccount(
@@ -247,4 +283,8 @@ class BackupRepositoryImpl @Inject constructor(
         generatedAt = generatedAt,
         localInsights = localInsights,
     )
+
+    private companion object {
+        const val TAG = "BackupRepository"
+    }
 }

@@ -16,8 +16,8 @@ import kotlinx.coroutines.CancellationException
  *
  * 流程：加载现有标签全集 → 逐条解析（ATTACH 匹配已有标签 / CREATE 新建或复用同名标签，
  * 失败计入 [ApplyResult.failedRecordIds]）→ 成功项按 tagId 分组后单事务 [TransactionRepository.assignTags]
- * → 对受影响记录去重后的 `occurredAt` 逐个标脏窗口覆盖报告（标脏失败不阻断，仅
- * [kotlinx.coroutines.CancellationException] 重抛）。
+ * → 对受影响记录去重后的 `occurredAt` 经 [ReportRepository.invalidateWhereAnyWindowContains]
+ * 批量标脏窗口覆盖报告（标脏失败不阻断，仅 [kotlinx.coroutines.CancellationException] 重抛）。
  */
 class ApplyOrganizeUseCase(
     private val transactionRepository: TransactionRepository,
@@ -68,8 +68,8 @@ class ApplyOrganizeUseCase(
             .filter { it.recordId !in failed }
             .mapNotNull { recordsById[it.recordId]?.occurredAt }
             .distinct()
-        for (occurredAt in affectedOccurredAt) {
-            runCatching { reportRepository.invalidateWhereWindowContains(occurredAt) }
+        if (affectedOccurredAt.isNotEmpty()) {
+            runCatching { reportRepository.invalidateWhereAnyWindowContains(affectedOccurredAt) }
                 .onFailure { if (it is CancellationException) throw it }
         }
 

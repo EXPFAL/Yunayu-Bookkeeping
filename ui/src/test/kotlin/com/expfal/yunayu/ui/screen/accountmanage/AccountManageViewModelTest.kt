@@ -385,6 +385,12 @@ class AccountManageViewModelTest {
             return impactById[id] ?: defaultImpact
         }
 
+        /** 列表计数走批量路径，与生产 [AccountRepository.getTransactionCounts] 对齐。 */
+        override suspend fun getTransactionCounts(): Map<Long, Int> =
+            accountsFlow.value.associate { account ->
+                account.id to (impactById[account.id] ?: defaultImpact).affectedTransactionCount
+            }
+
         override suspend fun deleteAccount(id: Long) {
             deleteGate?.await()
             deleteError?.let { throw it }

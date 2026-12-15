@@ -222,6 +222,7 @@ class TagManageViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(busy = false, childrenByRoot = previous, errorMessage = "排序保存失败")
                     }
+                    _events.tryEmit(TagManageEvent.Failed)
                 }
         }
     }

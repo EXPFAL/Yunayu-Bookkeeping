@@ -9,20 +9,25 @@ import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** 首页事件，用于一次性指令（如保存后自动滚动）。 */
+/** 首页事件，用于一次性指令（如保存后自动滚动 / 记后反馈）。 */
 sealed interface HomeEvent {
-    /** 记账保存成功，通知 UI 滚动到最新记录。 */
-    data object Saved : HomeEvent
+    /**
+     * 记账保存成功：滚动到最新记录；[feedbackMessage] 非空时由首页 Snackbar 展示
+     * （例如「已记下 · 本周还可花 ¥…」）。
+     */
+    data class Saved(val feedbackMessage: String? = null) : HomeEvent
 }
 
 /** 首页最近记录列表 UI 状态快照。 */
@@ -39,9 +44,10 @@ data class HomeUiState(
  * 首页 ViewModel：观察最近 [RECENT_LIMIT] 笔交易摘要、持有资金（累计收入−累计支出）
  * 与按账户分组的余额。
  *
- * 三条链路各自独立观察：任一链路失败仅影响自身字段，互不牵连——
- * 最近记录失败置 loading=false 保持空态；持有资金失败保持 0/上次值；
- * 按账户分组失败降级为空列表，均不抹其他状态。
+ * 三路 Flow 经 [combine] 合成单次 [HomeUiState] 发射，避免记账后各自
+ * `_uiState.update` 造成连续重组。任一源失败经 [catchToFallback] 降级并发射
+ * 回退后挂起（避免该路上游完成导致整条 combine 结束）：
+ * 最近记录 → 空列表；持有资金 → `0`；账户分组 → 空列表且 [HomeUiState.accountsReady]=true。
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -56,59 +62,50 @@ class HomeViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     init {
-        observeRecent()
-        observeHeldCents()
-        observeHeldByAccount()
+        observeHomeState()
     }
 
-    /** 发送保存成功事件，触发 UI 滚动到最新记录。 */
-    fun notifySaved() {
-        _events.trySend(HomeEvent.Saved)
+    /** 发送保存成功事件，触发 UI 滚动；可选 [feedbackMessage] 由首页 Snackbar 展示。 */
+    fun notifySaved(feedbackMessage: String? = null) {
+        _events.trySend(HomeEvent.Saved(feedbackMessage))
     }
 
-    /** 观察最近 [RECENT_LIMIT] 笔交易摘要；失败仅置 loading=false，不影响持有资金字段。 */
-    private fun observeRecent() {
+    /** 合并最近记录 / 持有资金 / 按账户余额为单一状态流。 */
+    private fun observeHomeState() {
         viewModelScope.launch {
-            transactionRepository.observeRecent(RECENT_LIMIT)
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe recent transactions", throwable)
-                    _uiState.update { it.copy(loading = false) }
-                }
-                .collect { recent ->
-                    _uiState.update { it.copy(loading = false, recent = recent) }
-                }
+            combine(
+                transactionRepository.observeRecent(RECENT_LIMIT)
+                    .catchToFallback(emptyList(), "Failed to observe recent transactions"),
+                transactionRepository.observeHeldCents()
+                    .catchToFallback(0L, "Failed to observe held cents"),
+                accountRepository.observeBalances()
+                    .catchToFallback(emptyList(), "Failed to observe held balances by account"),
+            ) { recent, heldCents, balances ->
+                HomeUiState(
+                    loading = false,
+                    recent = recent,
+                    heldCents = heldCents,
+                    heldByAccount = balances,
+                    accountsReady = true,
+                )
+            }.collect { emitted ->
+                _uiState.value = emitted
+            }
         }
     }
 
-    /** 观察持有资金；失败保持 0/上次值，只更新 heldCents 字段，不抹其他状态。 */
-    private fun observeHeldCents() {
-        viewModelScope.launch {
-            transactionRepository.observeHeldCents()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe held cents", throwable)
-                }
-                .collect { heldCents ->
-                    _uiState.update { it.copy(heldCents = heldCents) }
-                }
+    /**
+     * 失败时发射 [fallback] 后 [awaitCancellation]，保持 Flow 不结束，
+     * 以免 [combine] 因单路上游完成而整体停止。
+     * 该路在 ViewModel 存活期内不再重订阅；需进程重建或重新进入首页才会恢复。
+     */
+    private fun <T> Flow<T>.catchToFallback(fallback: T, errorMessage: String): Flow<T> =
+        catch { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.e(TAG, errorMessage, throwable)
+            emit(fallback)
+            awaitCancellation()
         }
-    }
-
-    /** 观察按账户分组的余额；失败降级为空列表，只更新 heldByAccount 字段，不牵连其他状态。 */
-    private fun observeHeldByAccount() {
-        viewModelScope.launch {
-            accountRepository.observeBalances()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe held balances by account", throwable)
-                    _uiState.update { it.copy(heldByAccount = emptyList(), accountsReady = true) }
-                }
-                .collect { balances ->
-                    _uiState.update { it.copy(heldByAccount = balances, accountsReady = true) }
-                }
-        }
-    }
 
     private companion object {
         const val TAG = "HomeViewModel"

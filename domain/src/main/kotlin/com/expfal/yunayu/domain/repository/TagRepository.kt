@@ -16,6 +16,23 @@ interface TagRepository {
     suspend fun getChildren(parentId: Long?): List<Tag>
 
     /**
+     * 一次性获取全部标签。
+     *
+     * 默认实现按 [getChildren] 广度遍历；生产实现应覆盖为单次全表查询。
+     */
+    suspend fun getAll(): List<Tag> {
+        val result = mutableListOf<Tag>()
+        val queue = ArrayDeque<Tag>()
+        queue.addAll(getChildren(parentId = null))
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            result += current
+            queue.addAll(getChildren(current.id))
+        }
+        return result
+    }
+
+    /**
      * 按起始时间之后、指定收支方向的交易频次降序返回已用标签（最多 [limit] 个）。
      * [type] 为收支过滤方向，收入与支出各自独立统计，避免推荐语境污染。
      */
@@ -48,6 +65,17 @@ interface TagRepository {
 
     /** 计算删除 [tagId] 的影响面（子树节点数与受影响的交易数）；目标不存在抛 [IllegalArgumentException]。 */
     suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact
+
+    /**
+     * 批量统计各标签直接挂载的交易数（不含子树）。
+     *
+     * 缺省 id 映射为 0。默认实现逐个走 [getDeleteImpact]（叶子场景下即直接交易数）；
+     * 生产实现应覆盖为单次 `GROUP BY tag_id` 查询。
+     */
+    suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> {
+        if (tagIds.isEmpty()) return emptyMap()
+        return tagIds.associateWith { id -> getDeleteImpact(id).affectedTransactionCount }
+    }
 
     /** 删除标签；根标签拒绝（抛 [IllegalArgumentException]），子树级联删除与交易置空由 DB 外键执行。 */
     suspend fun deleteTag(tagId: Long)

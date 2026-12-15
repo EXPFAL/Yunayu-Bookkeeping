@@ -100,6 +100,11 @@ class AddParsedTransactionUseCaseTest {
             startInclusiveMs: Long,
             endExclusiveMs: Long,
         ): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)
 
@@ -139,6 +144,8 @@ class AddParsedTransactionUseCaseTest {
         override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
+
+        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
     }
 
     private class FakeReportRepository : ReportRepository {

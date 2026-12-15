@@ -70,20 +70,30 @@ fun TransactionManageScreen(
     initialStartMs: Long? = null,
     initialEndMs: Long? = null,
     initialTagIds: Set<Long> = emptySet(),
+    initialEditTransactionId: Long? = null,
     viewModel: TransactionManageViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showTagSheet by remember { mutableStateOf(false) }
     var showOrganize by remember { mutableStateOf(false) }
-    var editingTransactionId by remember { mutableStateOf<Long?>(null) }
+    var editingTransactionId by remember { mutableStateOf(initialEditTransactionId) }
     var editingTransferId by remember { mutableStateOf<Long?>(null) }
+    // 首页最近记录直达编辑：返回 / 保存后应出栈回首页，而不是落在收支管理列表
+    val exitToCallerOnEditClose = remember { initialEditTransactionId != null }
 
     LaunchedEffect(initialStartMs, initialEndMs, initialTagIds) {
         val start = initialStartMs
         val end = initialEndMs
         if (start != null && end != null) {
             viewModel.applyWindowFilter(start, end, initialTagIds)
+        }
+    }
+
+    // 首页最近记录点击进入：首帧直接打开对应交易编辑页（与列表行点击同一路径）
+    LaunchedEffect(initialEditTransactionId) {
+        if (initialEditTransactionId != null) {
+            editingTransactionId = initialEditTransactionId
         }
     }
 
@@ -94,8 +104,12 @@ fun TransactionManageScreen(
         when {
             txId != null -> EditTransactionScreen(
                 transactionId = txId,
-                onBack = { editingTransactionId = null },
-                onSaved = { editingTransactionId = null },
+                onBack = {
+                    if (exitToCallerOnEditClose) onBack() else editingTransactionId = null
+                },
+                onSaved = {
+                    if (exitToCallerOnEditClose) onBack() else editingTransactionId = null
+                },
             )
             tfId != null -> EditTransferScreen(
                 transferId = tfId,
@@ -488,7 +502,7 @@ private fun ManageTabRow(
     }
 }
 
-/** 转账列表：行尾删除入口；转账不支持编辑（本期不做）。 */
+/** 转账列表：行点击编辑、行尾删除。 */
 @Composable
 private fun TransferList(
     transfers: List<TransferRow>,

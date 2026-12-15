@@ -11,8 +11,8 @@ import kotlinx.coroutines.CancellationException
  *
  * 流程：先经 [TransactionRepository.getOccurredAtsByTagIds] 取 [dropTagId] 直接挂载交易的
  * `occurredAt`（合并前快照，供报告标脏）→ [TagRepository.mergeTags] 委托合并（校验失败异常
- * 直接向上抛）→ 对去重后的 `occurredAt` 逐个标脏窗口覆盖报告（标脏失败不阻断，仅
- * [kotlinx.coroutines.CancellationException] 重抛）→ 返回受影响交易数。
+ * 直接向上抛）→ 经 [ReportRepository.invalidateWhereAnyWindowContains] 批量标脏窗口覆盖报告
+ * （标脏失败不阻断，仅 [kotlinx.coroutines.CancellationException] 重抛）→ 返回受影响交易数。
  */
 class MergeTagsUseCase(
     private val tagRepository: TagRepository,
@@ -24,8 +24,9 @@ class MergeTagsUseCase(
     suspend operator fun invoke(keepTagId: Long, dropTagId: Long): MergeResult {
         val occurredAts = transactionRepository.getOccurredAtsByTagIds(listOf(dropTagId))
         tagRepository.mergeTags(keepTagId, dropTagId)
-        for (occurredAt in occurredAts.distinct()) {
-            runCatching { reportRepository.invalidateWhereWindowContains(occurredAt) }
+        val distinctOccurredAts = occurredAts.distinct()
+        if (distinctOccurredAts.isNotEmpty()) {
+            runCatching { reportRepository.invalidateWhereAnyWindowContains(distinctOccurredAts) }
                 .onFailure { if (it is CancellationException) throw it }
         }
         return MergeResult(affectedTransactionCount = occurredAts.size)

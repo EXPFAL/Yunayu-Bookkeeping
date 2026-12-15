@@ -178,6 +178,11 @@ class TagManageViewModelTest {
         val viewModel = viewModel(repo)
         runCurrent()
 
+        val events = mutableListOf<TagManageEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect { events.add(it) }
+        }
+
         val original = viewModel.uiState.value.childrenByRoot.getValue(1L)
         val gate = CompletableDeferred<Unit>()
         repo.sortGate = gate
@@ -192,6 +197,7 @@ class TagManageViewModelTest {
 
         assertEquals(original, viewModel.uiState.value.childrenByRoot.getValue(1L))
         assertEquals("排序保存失败", viewModel.uiState.value.errorMessage)
+        assertEquals(listOf(TagManageEvent.Failed), events)
     }
 
     @Test
@@ -408,6 +414,14 @@ class TagManageViewModelTest {
         override suspend fun getChildren(parentId: Long?): List<Tag> =
             if (parentId == null) lookupRoots else lookupChildren[parentId] ?: emptyList()
 
+        override suspend fun getAll(): List<Tag> =
+            (lookupRoots + lookupChildren.values.flatten()).distinctBy { it.id }
+
+        override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> =
+            tagIds.associateWith { id ->
+                (impactByTagId[id] ?: impactResult).affectedTransactionCount
+            }
+
         override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int): List<Tag> = emptyList()
 
         override suspend fun updateSortOrder(tags: List<Tag>) {
@@ -495,6 +509,11 @@ class TagManageViewModelTest {
         override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeRecent(limit: Int): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
@@ -534,6 +553,8 @@ class TagManageViewModelTest {
         override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
+
+        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
     }
 
     /** [ReportRepository] 手写 fake：合并标脏无副作用。 */

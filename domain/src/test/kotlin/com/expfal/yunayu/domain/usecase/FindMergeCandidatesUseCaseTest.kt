@@ -218,6 +218,14 @@ class FindMergeCandidatesUseCaseTest {
         override suspend fun getChildren(parentId: Long?): List<Tag> =
             childrenByParent[parentId] ?: emptyList()
 
+        override suspend fun getAll(): List<Tag> =
+            childrenByParent.values.flatten().distinctBy { it.id }
+
+        override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> =
+            tagIds.associateWith { id ->
+                impactByTagId[id]?.affectedTransactionCount ?: 0
+            }
+
         override suspend fun getRecentUsedTags(
             sinceEpochMillis: Long,
             type: TransactionType,

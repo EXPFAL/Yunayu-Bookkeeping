@@ -53,6 +53,16 @@ class TransactionRepositoryImpl @Inject constructor(
         endExclusiveMs: Long,
     ): Flow<Long> = transactionDao.observeExpenseSumBetween(startInclusiveMs, endExclusiveMs)
 
+    override fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long> = transactionDao.observeIncomeSumExcludingTagBetween(
+        startInclusiveMs,
+        endExclusiveMs,
+        excludedTagName,
+    )
+
     override fun observeHeldCents(): Flow<Long> = combine(
         transactionDao.observeHeldCents(),
         accountDao.observeInitialBalanceSum(),
@@ -80,6 +90,13 @@ class TransactionRepositoryImpl @Inject constructor(
         startInclusiveMs: Long,
         endExclusiveMs: Long,
     ): Long? = transactionDao.getMaxExpenseCentsBetween(startInclusiveMs, endExclusiveMs)
+
+    override suspend fun getBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<RecentTransaction> =
+        transactionDao.getBetween(startInclusiveMs, endExclusiveMs)
+            .mapNotNull { it.toRecentDomainOrNull() }
 
     override fun observeRecent(limit: Int): Flow<List<RecentTransaction>> =
         transactionDao.observeRecent(limit)

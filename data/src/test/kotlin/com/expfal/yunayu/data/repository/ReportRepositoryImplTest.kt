@@ -66,8 +66,8 @@ class ReportRepositoryImplTest {
         assertEquals(2_500L, entity.prevExpenseCents)
         assertEquals("分析文本", entity.analysisText)
         assertEquals("SUCCESS", entity.status)
-        assertEquals("api", entity.engine)
-        assertEquals("1", entity.contentVersion)
+        assertEquals("local", entity.engine)
+        assertEquals("2", entity.contentVersion)
         assertEquals(999L, entity.generatedAt)
     }
 
@@ -329,6 +329,17 @@ class ReportRepositoryImplTest {
 
         override suspend fun upsert(report: ReportEntity) {
             upserted += report
+        }
+
+        override suspend fun getAll(): List<ReportEntity> = upserted.toList()
+
+        override suspend fun insertAll(reports: List<ReportEntity>): List<Long> {
+            upserted += reports
+            return reports.map { it.id }
+        }
+
+        override suspend fun deleteAll() {
+            upserted.clear()
         }
 
         override suspend fun invalidateWhereWindowContains(epochMillis: Long) {

@@ -3,6 +3,7 @@ package com.expfal.yunayu.data.local.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.expfal.yunayu.data.local.entity.ReportEntity
 import kotlinx.coroutines.flow.Flow
@@ -45,4 +46,15 @@ interface ReportDao {
             "WHERE window_start_ms <= :epochMillis AND window_end_ms > :epochMillis",
     )
     suspend fun invalidateWhereWindowContains(epochMillis: Long)
+
+    /**
+     * 批量将窗口覆盖任一时间戳的报告标脏；在同一事务内逐条调用
+     * [invalidateWhereWindowContains]，避免中途可见半标脏。
+     */
+    @Transaction
+    suspend fun invalidateWhereAnyWindowContains(epochs: List<Long>) {
+        for (epoch in epochs) {
+            invalidateWhereWindowContains(epoch)
+        }
+    }
 }

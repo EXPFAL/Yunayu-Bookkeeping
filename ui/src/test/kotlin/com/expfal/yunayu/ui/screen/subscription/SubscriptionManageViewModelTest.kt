@@ -126,6 +126,11 @@ class SubscriptionManageViewModelTest {
                 override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
                 override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
                 override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
+                override fun observeIncomeSumExcludingTagBetween(
+                    startInclusiveMs: Long,
+                    endExclusiveMs: Long,
+                    excludedTagName: String,
+                ): Flow<Long> = flowOf(0L)
                 override fun observeHeldCents(): Flow<Long> = flowOf(0L)
                 override suspend fun getWindowTotals(startInclusiveMs: Long, endExclusiveMs: Long): WindowTotals = error("unused")
                 override suspend fun getExpenseByCategory(startInclusiveMs: Long, endExclusiveMs: Long): List<CategoryExpense> = error("unused")
@@ -145,6 +150,7 @@ class SubscriptionManageViewModelTest {
                 override suspend fun updateTransaction(transaction: Transaction) = Unit
                 override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
                 override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
+                override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
             },
             object : ReportRepository {
                 override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())

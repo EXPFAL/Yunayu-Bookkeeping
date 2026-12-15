@@ -37,6 +37,8 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -65,7 +67,9 @@ import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetSheet
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetViewModel
 import com.expfal.yunayu.ui.screen.quickadd.QuickAddScreen
+import com.expfal.yunayu.ui.screen.report.ReportDetailScreen
 import com.expfal.yunayu.ui.screen.report.ReportScreen
+import com.expfal.yunayu.ui.screen.report.ReportViewModel
 import com.expfal.yunayu.ui.screen.subscription.SubscriptionManageScreen
 import com.expfal.yunayu.ui.screen.tagmanage.TagManageScreen
 import com.expfal.yunayu.ui.screen.transactionmanage.TransactionManageScreen
@@ -90,49 +94,69 @@ private enum class FullScreen {
     API_SETTINGS,
     BACKUP,
     REPORT,
+    REPORT_DETAIL,
     TRANSACTIONS,
     ACCOUNT_MANAGE,
     SUBSCRIPTION_MANAGE,
     QUICK_ADD,
 }
 
+/** Intent extra：周日通知点击后打开本周报告详情。 */
+const val EXTRA_OPEN_WEEKLY_REPORT = "com.expfal.yunayu.OPEN_WEEKLY_REPORT"
+
 /** 首页：月度预算看板卡片置顶，下方最近记录列表，悬浮「快速记账」按钮进入全屏记账页面。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
+fun HomeScreen(
+    modifier: Modifier = Modifier,
+    openWeeklyReport: Boolean = false,
+    onOpenWeeklyReportConsumed: () -> Unit = {},
+) {
     var showBudgetSetup by remember { mutableStateOf(false) }
-    var pageStack by remember { mutableStateOf(listOf(FullScreen.NONE)) }
+    val pageStackHolder = remember { mutableStateOf(listOf(FullScreen.NONE)) }
+    var pageStack by pageStackHolder
     var pendingFullScreen by remember { mutableStateOf<FullScreen?>(null) }
     var drillStartMs by remember { mutableStateOf<Long?>(null) }
     var drillEndMs by remember { mutableStateOf<Long?>(null) }
     var drillTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var editTransactionId by remember { mutableStateOf<Long?>(null) }
     val budgetViewModel: MonthlyBudgetViewModel = viewModel()
-    val budgetState by budgetViewModel.uiState.collectAsStateWithLifecycle()
     val homeViewModel: HomeViewModel = viewModel()
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val reportViewModel: ReportViewModel = viewModel()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     // F3 修复：提升 listState 到 when 分发之外，跨全屏切换存活，避免返回时滚动位置丢失
     val listState = rememberLazyListState()
 
+    LaunchedEffect(openWeeklyReport) {
+        if (!openWeeklyReport) return@LaunchedEffect
+        reportViewModel.openThisWeekDetail()
+        pageStackHolder.value = listOf(FullScreen.NONE, FullScreen.REPORT, FullScreen.REPORT_DETAIL)
+        onOpenWeeklyReportConsumed()
+    }
+
     LaunchedEffect(drawerState) {
         snapshotFlow { drawerState.currentValue to pendingFullScreen }
             .collect { (value, pending) ->
-                if (value == DrawerValue.Closed && pending != null && pageStack.last() == FullScreen.NONE) {
+                if (value == DrawerValue.Closed && pending != null && pageStackHolder.value.last() == FullScreen.NONE) {
                     pendingFullScreen = null
-                    pageStack = pageStack + pending
+                    pageStackHolder.value = pageStackHolder.value + pending
                 }
             }
     }
 
-    val popPage: () -> Unit = {
-        if (pageStack.size > 1) {
-            val leaving = pageStack.last()
-            pageStack = pageStack.dropLast(1)
-            if (leaving == FullScreen.TRANSACTIONS) {
-                drillStartMs = null
-                drillEndMs = null
-                drillTagIds = emptySet()
+    val popPage = remember {
+        {
+            val stack = pageStackHolder.value
+            if (stack.size > 1) {
+                val leaving = stack.last()
+                pageStackHolder.value = stack.dropLast(1)
+                if (leaving == FullScreen.TRANSACTIONS) {
+                    drillStartMs = null
+                    drillEndMs = null
+                    drillTagIds = emptySet()
+                    editTransactionId = null
+                }
             }
         }
     }
@@ -178,39 +202,53 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                 FullScreen.BACKUP -> BackupScreen(onBack = popPage)
                 FullScreen.REPORT -> ReportScreen(
                     onBack = popPage,
+                    onOpenDetail = {
+                        pageStack = pageStack + FullScreen.REPORT_DETAIL
+                    },
+                    onSetupBudget = { showBudgetSetup = true },
+                    viewModel = reportViewModel,
+                )
+                FullScreen.REPORT_DETAIL -> ReportDetailScreen(
+                    onBack = popPage,
                     onDrillToTransactions = { start, end, tagId ->
                         drillStartMs = start
                         drillEndMs = end
                         drillTagIds = tagId?.let { setOf(it) } ?: emptySet()
                         pageStack = pageStack + FullScreen.TRANSACTIONS
                     },
+                    onSetupBudget = { showBudgetSetup = true },
+                    viewModel = reportViewModel,
                 )
                 FullScreen.TRANSACTIONS -> TransactionManageScreen(
                     onBack = popPage,
                     initialStartMs = drillStartMs,
                     initialEndMs = drillEndMs,
                     initialTagIds = drillTagIds,
+                    initialEditTransactionId = editTransactionId,
                 )
                 FullScreen.ACCOUNT_MANAGE -> AccountManageScreen(onBack = popPage)
                 FullScreen.SUBSCRIPTION_MANAGE -> SubscriptionManageScreen(onBack = popPage)
                 FullScreen.QUICK_ADD -> QuickAddScreen(
                     onBack = popPage,
-                    onSaved = {
+                    onSaved = { feedbackMessage ->
                         popPage()
-                        homeViewModel.notifySaved()
+                        homeViewModel.notifySaved(feedbackMessage)
                     },
                 )
                 FullScreen.NONE -> HomeMainContent(
                     modifier = Modifier.fillMaxSize(),
                     homeViewModel = homeViewModel,
-                    homeState = homeState,
-                    budgetState = budgetState,
+                    budgetViewModel = budgetViewModel,
                     drawerState = drawerState,
                     scope = scope,
                     listState = listState,
                     onDrawerDestination = { pendingFullScreen = it },
                     onShowQuickAdd = { pageStack = pageStack + FullScreen.QUICK_ADD },
                     onShowBudgetSetup = { showBudgetSetup = true },
+                    onTransactionClick = { id ->
+                        editTransactionId = id
+                        pageStack = pageStack + FullScreen.TRANSACTIONS
+                    },
                 )
             }
         }
@@ -230,19 +268,25 @@ fun HomeScreen(modifier: Modifier = Modifier) {
 private fun HomeMainContent(
     modifier: Modifier,
     homeViewModel: HomeViewModel,
-    homeState: HomeUiState,
-    budgetState: MonthlyBudgetUiState,
+    budgetViewModel: MonthlyBudgetViewModel,
     drawerState: androidx.compose.material3.DrawerState,
     scope: kotlinx.coroutines.CoroutineScope,
     listState: LazyListState,
     onDrawerDestination: (FullScreen) -> Unit,
     onShowQuickAdd: () -> Unit,
     onShowBudgetSetup: () -> Unit,
+    onTransactionClick: (Long) -> Unit,
 ) {
+    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val budgetState by budgetViewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(homeViewModel) {
         homeViewModel.events.collect { event ->
             when (event) {
-                HomeEvent.Saved -> listState.animateScrollToItem(0)
+                is HomeEvent.Saved -> {
+                    listState.animateScrollToItem(0)
+                    event.feedbackMessage?.let { snackbarHostState.showSnackbar(it) }
+                }
             }
         }
     }
@@ -260,6 +304,7 @@ private fun HomeMainContent(
     ) {
         Scaffold(
             modifier = modifier,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = { Text("首页") },
@@ -284,6 +329,7 @@ private fun HomeMainContent(
                 listState = listState,
                 onShowQuickAdd = onShowQuickAdd,
                 onShowBudgetSetup = onShowBudgetSetup,
+                onTransactionClick = onTransactionClick,
             )
         }
     }
@@ -298,6 +344,7 @@ private fun HomeContent(
     listState: LazyListState,
     onShowQuickAdd: () -> Unit,
     onShowBudgetSetup: () -> Unit,
+    onTransactionClick: (Long) -> Unit,
 ) {
     Column(
         modifier = modifier
@@ -325,6 +372,7 @@ private fun HomeContent(
             RecentTransactionsSection(
                 homeState = homeState,
                 listState = listState,
+                onTransactionClick = onTransactionClick,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -355,6 +403,7 @@ private fun QuickAddFabSlot(onShowQuickAdd: () -> Unit) {
 private fun RecentTransactionsSection(
     homeState: HomeUiState,
     listState: LazyListState,
+    onTransactionClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -367,6 +416,7 @@ private fun RecentTransactionsSection(
             uiState = homeState,
             modifier = Modifier.weight(1f),
             listState = listState,
+            onTransactionClick = onTransactionClick,
         )
     }
 }
@@ -418,7 +468,7 @@ private fun DrawerEntry(
     onClick: () -> Unit,
 ) {
     NavigationDrawerItem(
-        icon = { Icon(icon, contentDescription = null) },
+        icon = { Icon(icon, contentDescription = label) },
         label = { Text(label) },
         selected = false,
         onClick = onClick,

@@ -2,6 +2,7 @@ package com.expfal.yunayu.domain.usecase
 
 import com.expfal.yunayu.domain.model.AccountFilter
 import com.expfal.yunayu.domain.model.CategoryExpense
+import com.expfal.yunayu.domain.model.IncomeTags
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
@@ -52,10 +53,14 @@ class MonthlyBudgetEngineImplTest {
         assertEquals(3_000L, snapshot.spentCents)
         assertEquals(97_000L, snapshot.remainingCents)
 
-        // 支出窗口应为 [当月 1 日 00:00, 下月 1 日 00:00)
-        val (start, end) = transactionRepository.expenseSumWindows.single()
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 1)), start)
-        assertEquals(startOfDayMillis(LocalDate.of(2026, 4, 1)), end)
+        // 月窗口 [当月 1 日 00:00, 下月 1 日 00:00)；周窗口为本周 ∩ 本月
+        assertEquals(2, transactionRepository.expenseSumWindows.size)
+        val (monthStart, monthEnd) = transactionRepository.expenseSumWindows[0]
+        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 1)), monthStart)
+        assertEquals(startOfDayMillis(LocalDate.of(2026, 4, 1)), monthEnd)
+        val (weekStart, weekEnd) = transactionRepository.expenseSumWindows[1]
+        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 9)), weekStart)
+        assertEquals(startOfDayMillis(LocalDate.of(2026, 3, 16)), weekEnd)
     }
 
     @Test
@@ -77,6 +82,78 @@ class MonthlyBudgetEngineImplTest {
     }
 
     @Test
+    fun `living allowance income does not offset remaining`() = runTest {
+        val livingTagId = 11L
+        val transactions = MutableStateFlow(
+            listOf(
+                expense(10_000L, LocalDate.of(2026, 3, 10)),
+                income(50_000L, LocalDate.of(2026, 3, 12), tagId = livingTagId),
+            ),
+        )
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                transactions,
+                tagNamesById = mapOf(livingTagId to IncomeTags.LIVING_ALLOWANCE_TAG),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(0L, snapshot.budgetOffsetIncomeCents)
+        assertEquals(90_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `non living income offsets remaining including untagged`() = runTest {
+        val businessTagId = 22L
+        val transactions = MutableStateFlow(
+            listOf(
+                expense(10_000L, LocalDate.of(2026, 3, 10)),
+                income(5_000L, LocalDate.of(2026, 3, 11), tagId = businessTagId),
+                income(3_000L, LocalDate.of(2026, 3, 12)), // 未挂标签 → 计入抵消
+            ),
+        )
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                transactions,
+                tagNamesById = mapOf(businessTagId to "兼职经营"),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(8_000L, snapshot.budgetOffsetIncomeCents)
+        // 100_000 - 10_000 + 8_000
+        assertEquals(98_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `this week offset income increases weekly remaining`() = runTest {
+        val today = LocalDate.of(2026, 3, 11)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                MutableStateFlow(
+                    listOf(
+                        expense(2_000L, LocalDate.of(2026, 3, 10)),
+                        income(1_000L, LocalDate.of(2026, 3, 10)), // 本周抵消
+                    ),
+                ),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(2_000L, snapshot.spentThisWeekCents)
+        assertEquals(1_000L, snapshot.budgetOffsetIncomeCents)
+        // 周起点无周前支出/收入 → quota 30_434；本周还可花 = 30_434 - 2_000 + 1_000
+        assertEquals(30_434L, snapshot.weeklyQuotaCents)
+        assertEquals(29_434L, snapshot.weeklyRemainingCents)
+    }
+
+    @Test
     fun `clamps remaining to zero when spent exceeds budget`() = runTest {
         val transactions = MutableStateFlow(listOf(expense(150_000L, LocalDate.of(2026, 3, 10))))
         val engine = MonthlyBudgetEngineImpl(
@@ -88,7 +165,7 @@ class MonthlyBudgetEngineImplTest {
 
         assertEquals(150_000L, snapshot.spentCents)
         assertEquals(0L, snapshot.remainingCents)
-        assertEquals(0L, snapshot.weeklyQuotaCents)
+        assertEquals(0L, snapshot.weeklyRemainingCents)
     }
 
     @Test
@@ -104,17 +181,105 @@ class MonthlyBudgetEngineImplTest {
     }
 
     @Test
-    fun `weekly quota uses integer division semantics`() = runTest {
+    fun `weekly quota on month-start sunday uses one intersecting day`() = runTest {
         val engine = MonthlyBudgetEngineImpl(
             FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
             FakeTransactionRepository(MutableStateFlow(emptyList())),
         )
 
-        // today = 3/1，remainingDays = 31；100_000 * 7 / 31 = 700_000 / 31 = 22_580
+        // 2026-03-01 周日：本周 ∩ 本月仅 1 天；100_000 * 1 / 31 = 3_225
         val snapshot = engine.observeSnapshot(LocalDate.of(2026, 3, 1)).first()
 
         assertEquals(31, snapshot.remainingDays)
-        assertEquals(22_580L, snapshot.weeklyQuotaCents)
+        assertEquals(3_225L, snapshot.weeklyQuotaCents)
+        assertEquals(3_225L, snapshot.weeklyRemainingCents)
+        assertEquals(0L, snapshot.spentThisWeekCents)
+    }
+
+    @Test
+    fun `full week inside month freezes quota from monday remaining`() = runTest {
+        val monday = LocalDate.of(2026, 3, 9)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(MutableStateFlow(emptyList())),
+        )
+
+        // remainingDays from Monday = 23；100_000 * 7 / 23 = 30_434
+        val snapshot = engine.observeSnapshot(monday).first()
+
+        assertEquals(23, snapshot.remainingDays)
+        assertEquals(30_434L, snapshot.weeklyQuotaCents)
+        assertEquals(30_434L, snapshot.weeklyRemainingCents)
+    }
+
+    @Test
+    fun `this week expense decreases weekly remaining one to one`() = runTest {
+        val today = LocalDate.of(2026, 3, 11)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                MutableStateFlow(listOf(expense(2_000L, LocalDate.of(2026, 3, 10)))),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(2_000L, snapshot.spentThisWeekCents)
+        assertEquals(30_434L, snapshot.weeklyQuotaCents)
+        assertEquals(28_434L, snapshot.weeklyRemainingCents)
+        assertEquals(98_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `expense before this monday only shrinks frozen quota`() = runTest {
+        val today = LocalDate.of(2026, 3, 11)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                MutableStateFlow(listOf(expense(10_000L, LocalDate.of(2026, 3, 2)))),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(0L, snapshot.spentThisWeekCents)
+        // remaining at Monday = 90_000；90_000 * 7 / 23 = 27_391
+        assertEquals(27_391L, snapshot.weeklyQuotaCents)
+        assertEquals(27_391L, snapshot.weeklyRemainingCents)
+        assertEquals(90_000L, snapshot.remainingCents)
+    }
+
+    @Test
+    fun `late month week quota does not exceed remaining at week start`() = runTest {
+        val monday = LocalDate.of(2026, 3, 30)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(MutableStateFlow(emptyList())),
+        )
+
+        val snapshot = engine.observeSnapshot(monday).first()
+
+        assertEquals(2, snapshot.remainingDays)
+        assertEquals(100_000L, snapshot.weeklyQuotaCents)
+        assertEquals(100_000L, snapshot.weeklyRemainingCents)
+        assert(snapshot.weeklyQuotaCents <= snapshot.remainingCents)
+    }
+
+    @Test
+    fun `overspent week clamps weekly remaining to zero`() = runTest {
+        val today = LocalDate.of(2026, 3, 11)
+        val engine = MonthlyBudgetEngineImpl(
+            FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)),
+            FakeTransactionRepository(
+                MutableStateFlow(listOf(expense(50_000L, LocalDate.of(2026, 3, 10)))),
+            ),
+        )
+
+        val snapshot = engine.observeSnapshot(today).first()
+
+        assertEquals(50_000L, snapshot.spentThisWeekCents)
+        assertEquals(30_434L, snapshot.weeklyQuotaCents)
+        assertEquals(0L, snapshot.weeklyRemainingCents)
     }
 
     @Test
@@ -131,6 +296,7 @@ class MonthlyBudgetEngineImplTest {
         assertEquals(5_000L, snapshot.spentCents)
         assertEquals(0L, snapshot.remainingCents)
         assertEquals(0L, snapshot.weeklyQuotaCents)
+        assertEquals(0L, snapshot.weeklyRemainingCents)
     }
 
     @Test
@@ -162,9 +328,14 @@ class MonthlyBudgetEngineImplTest {
         occurredAt = startOfDayMillis(date),
     )
 
-    private fun income(amountCents: Long, date: LocalDate): Transaction = Transaction(
+    private fun income(
+        amountCents: Long,
+        date: LocalDate,
+        tagId: Long? = null,
+    ): Transaction = Transaction(
         amountCents = amountCents,
         type = TransactionType.INCOME,
+        tagId = tagId,
         occurredAt = startOfDayMillis(date),
     )
 
@@ -185,10 +356,12 @@ class MonthlyBudgetEngineImplTest {
 
     /**
      * [TransactionRepository] 手写 fake：以 MutableStateFlow 驱动交易列表，并仿照 DAO 语义
-     * 在 [observeExpenseSumBetween] 中按窗口过滤支出、排除收入，同时记录窗口入参供断言。
+     * 在 [observeExpenseSumBetween] / [observeIncomeSumExcludingTagBetween] 中按窗口过滤，
+     * 同时记录窗口入参供断言。
      */
     private class FakeTransactionRepository(
         private val transactions: MutableStateFlow<List<Transaction>>,
+        private val tagNamesById: Map<Long, String> = emptyMap(),
     ) : TransactionRepository {
 
         val expenseSumWindows = mutableListOf<Pair<Long, Long>>()
@@ -211,6 +384,20 @@ class MonthlyBudgetEngineImplTest {
                     .filter { it.occurredAt >= startInclusiveMs && it.occurredAt < endExclusiveMs }
                     .sumOf { it.amountCents }
             }
+        }
+
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = transactions.map { list ->
+            list.filter { it.type == TransactionType.INCOME }
+                .filter { it.occurredAt >= startInclusiveMs && it.occurredAt < endExclusiveMs }
+                .filter { tx ->
+                    val name = tx.tagId?.let { tagNamesById[it] }
+                    name == null || name != excludedTagName
+                }
+                .sumOf { it.amountCents }
         }
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)
@@ -251,5 +438,7 @@ class MonthlyBudgetEngineImplTest {
         override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
+
+        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
     }
 }

@@ -22,9 +22,11 @@ import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
+import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.usecase.AddParsedTransactionUseCase
 import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
 import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
+import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.ui.util.parseAmountToCents
 import kotlinx.coroutines.CompletableDeferred
@@ -51,6 +53,7 @@ import org.junit.jupiter.api.extension.AfterEachCallback
 import org.junit.jupiter.api.extension.BeforeEachCallback
 import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.time.LocalDate
 
 /** [QuickAddViewModel] 的 JVM 单元测试（手写 fake UseCase/仓储 + coroutines-test）。 */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -132,7 +135,7 @@ class QuickAddViewModelTest {
         assertEquals(1, txRepo.added.size)
         assertEquals(15000L, txRepo.added.single().amountCents)
         assertEquals(1L, txRepo.added.single().tagId)
-        assertEquals(listOf(QuickAddEvent.Saved), events)
+        assertEquals(listOf(QuickAddEvent.Saved(weekRemainingCents = 3_000L)), events)
         assertEquals("", viewModel.uiState.value.amountText)
         assertFalse(viewModel.uiState.value.confirmRequested)
     }
@@ -484,7 +487,7 @@ class QuickAddViewModelTest {
         assertEquals("午饭", saved.note)
         assertEquals(1L, saved.tagId)
         assertTrue(saved.occurredAt > 0L)
-        assertEquals(listOf(QuickAddEvent.Saved), events)
+        assertEquals(listOf(QuickAddEvent.Saved(weekRemainingCents = 3_000L)), events)
     }
 
     @Test
@@ -960,7 +963,7 @@ class QuickAddViewModelTest {
         viewModel.onSave()
         runCurrent()
 
-        assertEquals(listOf(QuickAddEvent.Saved), events)
+        assertEquals(listOf(QuickAddEvent.Saved(weekRemainingCents = 3_000L)), events)
         assertFalse(viewModel.uiState.value.saving)
         assertFalse(viewModel.uiState.value.saveFailed)
     }
@@ -1091,7 +1094,7 @@ class QuickAddViewModelTest {
         assertEquals(2L, saved.toAccountId)
         assertEquals(1200L, saved.amountCents)
         assertEquals("调账", saved.note)
-        assertEquals(listOf(QuickAddEvent.Saved), events)
+        assertEquals(listOf(QuickAddEvent.Saved(weekRemainingCents = 3_000L)), events)
         assertFalse(viewModel.uiState.value.transferMode)
         assertEquals("", viewModel.uiState.value.amountText)
     }
@@ -1247,6 +1250,7 @@ class QuickAddViewModelTest {
         nlParser: NLTransactionParser = FakeNlParser(),
         accountRepo: AccountRepository = FakeAccountRepository(),
         transferRepo: TransferRepository = FakeTransferRepository(),
+        monthlyBudgetEngine: MonthlyBudgetEngine = FakeMonthlyBudgetEngine(),
     ): QuickAddViewModel {
         val vm = QuickAddViewModel(
             accountRepository = accountRepo,
@@ -1257,9 +1261,28 @@ class QuickAddViewModelTest {
             addParsedTransactionUseCase = AddParsedTransactionUseCase(txRepo, FakeReportRepository()),
             recordTransferUseCase = RecordTransferUseCase(transferRepo),
             suggestTagsFromNoteUseCase = SuggestTagsFromNoteUseCase(nlParser, tagRepo),
+            monthlyBudgetEngine = monthlyBudgetEngine,
         )
         vm.refreshSuggestedTags()
         return vm
+    }
+
+    /** [MonthlyBudgetEngine] 手写 fake：固定本周还可花，供 Saved 事件断言。 */
+    private class FakeMonthlyBudgetEngine(
+        private val weeklyRemainingCents: Long = 3_000L,
+    ) : MonthlyBudgetEngine {
+        override fun observeSnapshot(today: LocalDate): Flow<MonthlyBudgetSnapshot> =
+            flowOf(
+                MonthlyBudgetSnapshot(
+                    monthlyBudgetCents = 10_000L,
+                    spentCents = 0L,
+                    remainingCents = 10_000L,
+                    remainingDays = 10,
+                    weeklyQuotaCents = weeklyRemainingCents,
+                    spentThisWeekCents = 0L,
+                    weeklyRemainingCents = weeklyRemainingCents,
+                ),
+            )
     }
 
     private fun tag(id: Long, name: String, parentId: Long? = null) = Tag(id = id, name = name, parentId = parentId)
@@ -1374,6 +1397,11 @@ class QuickAddViewModelTest {
         override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
+        override fun observeIncomeSumExcludingTagBetween(
+            startInclusiveMs: Long,
+            endExclusiveMs: Long,
+            excludedTagName: String,
+        ): Flow<Long> = flowOf(0L)
 
         override fun observeHeldCents(): Flow<Long> = flowOf(0L)
 
@@ -1412,6 +1440,8 @@ class QuickAddViewModelTest {
         override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
+
+        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
     }
 
     /** [TransferRepository] 手写 fake：记录转账插入与删除调用。 */

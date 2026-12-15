@@ -26,6 +26,8 @@ interface TransactionRepository {
     suspend fun updateTransaction(transaction: Transaction)
 
     /** 观察全部交易，按发生时间倒序。 */
+    /** 全表观察；生产 UI 请改用 [observeRecent] / [observeFiltered]，避免大账本内存膨胀。 */
+    @Deprecated("Prefer observeRecent/observeFiltered; full-table Flow is a memory hazard")
     fun observeAll(): Flow<List<Transaction>>
 
     /** 观察挂在指定学业标签下的交易，按发生时间倒序。 */
@@ -36,6 +38,16 @@ interface TransactionRepository {
      * 无匹配交易时发射 `0`。
      */
     fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long>
+
+    /**
+     * 观察时间窗内收入总额（分）：`[startInclusiveMs, endExclusiveMs)`，排除标签名为
+     * [excludedTagName] 的收入；未挂标签的收入计入。无匹配时发射 `0`。
+     */
+    fun observeIncomeSumExcludingTagBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+        excludedTagName: String,
+    ): Flow<Long>
 
     /** 观察最近 [limit] 笔交易摘要（含标签名），按发生时间倒序。 */
     fun observeRecent(limit: Int): Flow<List<RecentTransaction>>
@@ -66,6 +78,15 @@ interface TransactionRepository {
 
     /** 时间窗内最大单笔支出金额（分）；无支出返回 null。 */
     suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long?
+
+    /**
+     * 单次查询时间窗内交易摘要（含标签名与备注），按发生时间倒序；
+     * 供报告本地洞察做生活方式启发式。无匹配时返回空列表。
+     */
+    suspend fun getBetween(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<RecentTransaction>
 
     /**
      * 观察按时间窗、账户、标签集合与备注关键字过滤的交易摘要（含标签名），按发生时间倒序。
