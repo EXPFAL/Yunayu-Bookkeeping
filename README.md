@@ -110,7 +110,7 @@ cd Yunayu-Bookkeeping
 
 ## 状态
 
-- 当前版本 **1.3.0**（`versionCode` 4）
+- 当前版本 **1.4.0**（`versionCode` 5）
 - 推送 `v*` tag 时 CI 发布 debug 签名 APK（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
 - Release 构建开启 R8；日常分发沿用可覆盖安装的 debug 钥匙
 

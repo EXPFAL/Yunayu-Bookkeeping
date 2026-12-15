@@ -865,6 +865,7 @@ interface SemesterBudgetEngine {
 - `versionName` 1.0.0 → 1.1.0（备份 / 编辑时间与转账 / CI），`versionCode` 1 → 2。
 - `versionName` 1.1.0 → 1.2.0（周预算余量、支出标签精简、本地生活方式洞察），`versionCode` 2 → 3。
 - `versionName` 1.2.0 → 1.3.0（记账热路径 / 备份加固 / 首页合流与体验打磨、Release R8），`versionCode` 3 → 4。
+- `versionName` 1.3.0 → 1.4.0（账户聚合观察 / 标签排序一致性 / 共用记账布局），`versionCode` 4 → 5。
 
 ### 22.5 已知限制
 
