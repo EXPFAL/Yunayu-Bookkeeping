@@ -81,6 +81,7 @@ class EnsureExpenseTagsUseCaseTest {
     )
 
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         private val roots = mutableListOf<Tag>()
         private val childrenByParent = mutableMapOf<Long, MutableList<Tag>>()

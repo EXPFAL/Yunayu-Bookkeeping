@@ -10,6 +10,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.data.local.entity.TransactionEntity
+import com.expfal.yunayu.domain.model.BudgetTotals
 import kotlinx.coroutines.flow.Flow
 
 /** 交易基础 DAO。 */
@@ -65,12 +66,6 @@ interface TransactionDao {
     /** 按标签聚合的交易计数行。 */
     data class TagTransactionCountRow(
         @ColumnInfo(name = "tag_id") val tagId: Long,
-        @ColumnInfo(name = "cnt") val cnt: Int,
-    )
-
-    /** 按账户聚合的交易计数行（不含未指定账户）。 */
-    data class AccountTransactionCountRow(
-        @ColumnInfo(name = "account_id") val accountId: Long,
         @ColumnInfo(name = "cnt") val cnt: Int,
     )
 
@@ -149,6 +144,33 @@ interface TransactionDao {
         endExclusiveMs: Long,
         excludedTagName: String,
     ): Flow<Long>
+
+    /** 单次按月扫描，同时计算月、周和周前净额，避免多路 Flow 在同一次记账后拼出新旧混合值。 */
+    @Query(
+        """
+        SELECT COALESCE(SUM(expense), 0) AS spentCents,
+               COALESCE(SUM(income), 0) AS offsetIncomeCents,
+               COALESCE(SUM(CASE WHEN inWeek THEN expense ELSE 0 END), 0) AS spentThisWeekCents,
+               COALESCE(SUM(CASE WHEN inWeek THEN income ELSE 0 END), 0) AS offsetIncomeThisWeekCents,
+               COALESCE(SUM(CASE WHEN beforeWeek THEN income - expense ELSE 0 END), 0) AS netBeforeWeekCents
+        FROM (
+            SELECT t.occurred_at < :weekStart AS beforeWeek,
+                   t.occurred_at >= :weekStart AND t.occurred_at < :weekEnd AS inWeek,
+                   CASE WHEN t.type = 'EXPENSE' THEN t.amount_cents ELSE 0 END AS expense,
+                   CASE WHEN t.type = 'INCOME' AND (tag.name IS NULL OR tag.name != :excludedTagName)
+                        THEN t.amount_cents ELSE 0 END AS income
+            FROM transactions t LEFT JOIN tags tag ON tag.id = t.tag_id
+            WHERE t.occurred_at >= :monthStart AND t.occurred_at < :monthEnd
+        )
+        """,
+    )
+    fun observeBudgetTotals(
+        monthStart: Long,
+        monthEnd: Long,
+        weekStart: Long,
+        weekEnd: Long,
+        excludedTagName: String,
+    ): Flow<BudgetTotals>
 
     /** 观察持有资金（分）= 累计收入 − 累计支出（全历史），无交易时返回 0。 */
     @Query(
@@ -234,7 +256,7 @@ interface TransactionDao {
             "AND (:noteKeyword IS NULL OR t.note LIKE '%' || :noteKeyword || '%' ESCAPE '\\') " +
             "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
             "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
-            "ORDER BY t.occurred_at DESC, t.id DESC",
+            "ORDER BY t.occurred_at DESC, t.id DESC LIMIT :limit",
     )
     fun observeFiltered(
         startInclusiveMs: Long?,
@@ -242,6 +264,7 @@ interface TransactionDao {
         noteKeyword: String?,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<RecentTransactionRow>>
 
     /**
@@ -258,7 +281,7 @@ interface TransactionDao {
             "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
             "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
             "AND t.tag_id IN (:tagIds) " +
-            "ORDER BY t.occurred_at DESC, t.id DESC",
+            "ORDER BY t.occurred_at DESC, t.id DESC LIMIT :limit",
     )
     fun observeFilteredByTags(
         startInclusiveMs: Long?,
@@ -267,6 +290,7 @@ interface TransactionDao {
         tagIds: List<Long>,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<RecentTransactionRow>>
 
     /** 统计挂在一组标签下的交易数（删除影响面提示）。 */
@@ -334,11 +358,4 @@ interface TransactionDao {
     /** 统计挂在一个账户下的交易数（删除影响面提示）。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE account_id = :accountId")
     suspend fun countByAccountId(accountId: Long): Int
-
-    /** 按账户分组统计交易数（账户管理列表）；未指定账户（NULL）不计入。 */
-    @Query(
-        "SELECT account_id AS account_id, COUNT(*) AS cnt FROM transactions " +
-            "WHERE account_id IS NOT NULL GROUP BY account_id",
-    )
-    suspend fun countGroupedByAccountId(): List<AccountTransactionCountRow>
 }

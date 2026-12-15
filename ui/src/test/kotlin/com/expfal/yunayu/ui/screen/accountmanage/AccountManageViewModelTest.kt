@@ -3,13 +3,16 @@ package com.expfal.yunayu.ui.screen.accountmanage
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountDeleteImpact
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
-import com.expfal.yunayu.domain.repository.AccountRepository
+import com.expfal.yunayu.domain.repository.AccountManagementRepository
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -31,17 +34,87 @@ class AccountManageViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
-    fun `loads accounts with per account transaction counts`() = runTest {
+    fun `counts change without any account change or new subscription`() = runTest {
         val repo = FakeAccountRepository()
-        repo.accountsFlow.value = listOf(account(1, "微信"), account(2, "支付宝"))
-        repo.impactById = mapOf(1L to AccountDeleteImpact(3), 2L to AccountDeleteImpact(0))
+        val first = account(1, "微信")
+        val second = account(2, "支付宝")
+        val rows = MutableStateFlow(
+            listOf(AccountWithTransactionCount(first, 3), AccountWithTransactionCount(second, 0)),
+        )
+        repo.observedRows = rows
         val vm = viewModel(repo)
         runCurrent()
 
         val state = vm.uiState.value
         assertFalse(state.loading)
+        assertFalse(state.loadFailed)
         assertEquals(listOf(1L, 2L), state.accounts.map { it.account.id })
         assertEquals(listOf(3, 0), state.accounts.map { it.transactionCount })
+
+        rows.value = listOf(AccountWithTransactionCount(first, 2), AccountWithTransactionCount(second, 1))
+        runCurrent()
+
+        assertEquals(listOf(first, second), vm.uiState.value.accounts.map { it.account })
+        assertEquals(listOf(2, 1), vm.uiState.value.accounts.map { it.transactionCount })
+        assertEquals(1, rows.subscriptionCount.value)
+        assertEquals(1, repo.observeCalls)
+    }
+
+    @Test
+    fun `initial failure can retry once while loading and keeps observing after recovery`() = runTest {
+        val repo = FakeAccountRepository().apply {
+            observedRows = flow { error("db down") }
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+        assertFalse(vm.uiState.value.loading)
+        assertTrue(vm.uiState.value.loadFailed)
+        assertNull(vm.uiState.value.errorMessage)
+
+        val recovered = MutableSharedFlow<List<AccountWithTransactionCount>>()
+        repo.observedRows = recovered
+        vm.retry()
+        vm.retry()
+        runCurrent()
+        assertTrue(vm.uiState.value.loading)
+        assertFalse(vm.uiState.value.loadFailed)
+        assertEquals(1, recovered.subscriptionCount.value)
+
+        val row = AccountWithTransactionCount(account(1, "微信"), 0)
+        recovered.emit(listOf(row))
+        runCurrent()
+        assertFalse(vm.uiState.value.loading)
+        assertFalse(vm.uiState.value.loadFailed)
+        assertEquals(listOf(row), vm.uiState.value.accounts)
+
+        vm.retry()
+        recovered.emit(listOf(row.copy(transactionCount = 4)))
+        runCurrent()
+        assertEquals(4, vm.uiState.value.accounts.single().transactionCount)
+        assertEquals(1, recovered.subscriptionCount.value)
+        assertEquals(2, repo.observeCalls)
+    }
+
+    @Test
+    fun `refresh failure preserves last snapshot until successful empty retry`() = runTest {
+        val previous = listOf(AccountWithTransactionCount(account(1, "微信"), 3))
+        val repo = FakeAccountRepository().apply {
+            observedRows = flow {
+                emit(previous)
+                error("db down")
+            }
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+        assertTrue(vm.uiState.value.loadFailed)
+        assertEquals(previous, vm.uiState.value.accounts)
+
+        repo.observedRows = flowOf(emptyList())
+        vm.retry()
+        runCurrent()
+        assertFalse(vm.uiState.value.loadFailed)
+        assertFalse(vm.uiState.value.loading)
+        assertTrue(vm.uiState.value.accounts.isEmpty())
     }
 
     @Test
@@ -314,14 +387,15 @@ class AccountManageViewModelTest {
         assertFalse(vm.uiState.value.busy)
     }
 
-    private fun viewModel(repo: AccountRepository = FakeAccountRepository()) = AccountManageViewModel(repo)
+    private fun viewModel(repo: AccountManagementRepository) = AccountManageViewModel(repo)
 
     private fun account(id: Long, name: String) = Account(id = id, name = name)
 
-    /** [AccountRepository] 手写 fake：以 MutableStateFlow 驱动观察，记录变更入参并可配置异常/挂起。 */
-    private class FakeAccountRepository : AccountRepository {
+    /** 管理列表的联合快照独立于普通账户列表和删除影响面。 */
+    private class FakeAccountRepository : AccountManagementRepository {
 
-        val accountsFlow = MutableStateFlow<List<Account>>(emptyList())
+        var observedRows: Flow<List<AccountWithTransactionCount>> = flowOf(emptyList())
+        var observeCalls = 0
 
         var addError: Throwable? = null
         var addBalanceError: Throwable? = null
@@ -340,9 +414,14 @@ class AccountManageViewModelTest {
         var defaultImpact = AccountDeleteImpact(0)
         var addResultId: Long = 100L
 
-        override fun observeAccounts(): Flow<List<Account>> = accountsFlow
+        override fun observeAccountsWithTransactionCounts(): Flow<List<AccountWithTransactionCount>> {
+            observeCalls++
+            return observedRows
+        }
 
-        override suspend fun getAccounts(): List<Account> = accountsFlow.value
+        override fun observeAccounts(): Flow<List<Account>> = error("Expected joined account query")
+
+        override suspend fun getAccounts(): List<Account> = error("Expected joined account query")
 
         override fun observeBalances(): Flow<List<AccountBalance>> = flowOf(emptyList())
 
@@ -384,12 +463,6 @@ class AccountManageViewModelTest {
             deleteImpactError?.let { throw it }
             return impactById[id] ?: defaultImpact
         }
-
-        /** 列表计数走批量路径，与生产 [AccountRepository.getTransactionCounts] 对齐。 */
-        override suspend fun getTransactionCounts(): Map<Long, Int> =
-            accountsFlow.value.associate { account ->
-                account.id to (impactById[account.id] ?: defaultImpact).affectedTransactionCount
-            }
 
         override suspend fun deleteAccount(id: Long) {
             deleteGate?.await()

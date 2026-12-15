@@ -102,6 +102,63 @@ class ReportViewModelTest {
     }
 
     @Test
+    fun `retry reuses generated series and cancels older pending detail query`() = runTest {
+        val key = TimeWindows.monthPeriodKey(LocalDate.now())
+        val current = report(periodKey = key)
+        val repo = FakeReportRepository().apply { setReports(ReportPeriodType.MONTHLY, listOf(current)) }
+        val tx = FakeTransactionRepository()
+        val vm = newViewModel(repo, tx)
+        vm.selectPeriodType(ReportPeriodType.MONTHLY)
+        val gate = CompletableDeferred<Unit>()
+        tx.windowTotalsGate = gate
+        vm.openDetail(key)
+        assertTrue(vm.uiState.value.seriesLoading)
+        tx.windowTotalsGate = null
+        tx.windowTotalsCalls.clear()
+        tx.windowTotalsResult = WindowTotals(0L, 600L)
+        vm.retry(current)
+        runCurrent()
+        assertEquals(6, tx.windowTotalsCalls.size)
+        assertEquals(600L, vm.uiState.value.series?.points?.last()?.expenseCents)
+        assertFalse(vm.uiState.value.seriesLoading)
+        tx.windowTotalsResult = WindowTotals(0L, 100L)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(600L, vm.uiState.value.series?.points?.last()?.expenseCents)
+    }
+
+    @Test
+    fun `finishing retry after switching periods cannot replace newer detail even when reopened`() = runTest {
+        val a = report(periodKey = "2026-07")
+        val b = report(periodKey = "2026-08")
+        val repo = FakeReportRepository().apply { setReports(ReportPeriodType.MONTHLY, listOf(a, b)) }
+        val tx = FakeTransactionRepository()
+        val vm = newViewModel(repo, tx)
+        vm.selectPeriodType(ReportPeriodType.MONTHLY)
+        vm.openDetail(a.periodKey)
+        for (target in listOf(b, a)) {
+            vm.openDetail(a.periodKey)
+            val gate = CompletableDeferred<Unit>()
+            repo.upsertGate = gate
+            tx.windowTotalsResult = WindowTotals(0L, 100L)
+            vm.retry(a)
+            assertTrue(vm.uiState.value.generating)
+            tx.windowTotalsResult = WindowTotals(0L, 900L)
+            vm.openDetail(b.periodKey)
+            vm.openDetail(target.periodKey)
+            runCurrent()
+            tx.windowTotalsResult = WindowTotals(0L, 200L)
+            gate.complete(Unit)
+            runCurrent()
+            val state = vm.uiState.value
+            assertEquals(target.periodKey, state.selectedPeriodKey)
+            assertEquals(target.periodKey, state.series?.points?.last()?.periodKey)
+            assertEquals(900L, state.series?.points?.last()?.expenseCents)
+            assertFalse(state.generating)
+        }
+    }
+
+    @Test
     fun `retry failed monthly report invokes use case with derived windows`() = runTest {
         val repo = FakeReportRepository()
         val txRepo = FakeTransactionRepository()
@@ -286,6 +343,7 @@ class ReportViewModelTest {
     private class FakeReportRepository : ReportRepository {
         val observeCalls = mutableListOf<ReportPeriodType>()
         val upserted = mutableListOf<Report>()
+        var upsertGate: CompletableDeferred<Unit>? = null
         private val flows = mutableMapOf<ReportPeriodType, MutableStateFlow<List<Report>>>()
 
         fun setReports(type: ReportPeriodType, reports: List<Report>) {
@@ -302,6 +360,7 @@ class ReportViewModelTest {
                 ?: upserted.lastOrNull { it.periodType == periodType && it.periodKey == periodKey }
 
         override suspend fun upsert(report: Report) {
+            upsertGate?.await()
             upserted += report
             val flow = flows.getOrPut(report.periodType) { MutableStateFlow(emptyList()) }
             val without = flow.value.filterNot {
@@ -320,8 +379,6 @@ class ReportViewModelTest {
 
         override suspend fun add(transaction: Transaction): Long = 0L
         override suspend fun delete(transactionId: Long) = Unit
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(
             startInclusiveMs: Long,
@@ -335,6 +392,7 @@ class ReportViewModelTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
         override suspend fun getUncategorized(): List<RecentTransaction> = emptyList()

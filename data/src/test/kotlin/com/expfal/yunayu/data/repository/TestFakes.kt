@@ -8,6 +8,7 @@ import com.expfal.yunayu.data.local.entity.AccountEntity
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.data.local.entity.TransferEntity
+import com.expfal.yunayu.domain.model.BudgetTotals
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -29,6 +30,11 @@ class FakeAccountDao : AccountDao {
     var updateInitialBalanceError: Throwable? = null
 
     override fun observeAll(): Flow<List<AccountEntity>> = observeAllFlow
+
+    var accountsWithCountsFlow: Flow<List<AccountDao.AccountWithCountRow>> = flowOf(emptyList())
+
+    override fun observeWithTransactionCounts(): Flow<List<AccountDao.AccountWithCountRow>> =
+        accountsWithCountsFlow
 
     override suspend fun getAll(): List<AccountEntity> = allAccounts
 
@@ -73,8 +79,17 @@ class FakeAccountDao : AccountDao {
 /** [TagDao] 手写 fake：按 parentId 返回预置子节点，记录新增/重命名/删除调用。 */
 class FakeTagDao : TagDao {
 
-    var childrenByParent: Map<Long?, List<TagEntity>> = emptyMap()
-    var allTags: List<TagEntity> = emptyList()
+    private val rows = kotlinx.coroutines.flow.MutableStateFlow<List<TagEntity>>(emptyList())
+    var allTags: List<TagEntity>
+        get() = rows.value
+        set(value) {
+            rows.value = value.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+        }
+    var childrenByParent: Map<Long?, List<TagEntity>>
+        get() = allTags.groupBy { it.parentId }
+        set(value) {
+            allTags = value.values.flatten()
+        }
     var countByNameResult: Int = 0
     val countByNameCalls = mutableListOf<Pair<Long, String>>()
     var nextSortOrderByParent: Map<Long, Int> = emptyMap()
@@ -84,20 +99,32 @@ class FakeTagDao : TagDao {
     var renameResult: Int = 1
     val deleteCalls = mutableListOf<Long>()
 
-    override fun observeChildren(parentId: Long?): Flow<List<TagEntity>> =
-        flowOf(childrenByParent[parentId] ?: emptyList())
+    override fun observeAll(): Flow<List<TagEntity>> = rows
+
+    override fun observeChildren(parentId: Long?): Flow<List<TagEntity>> = kotlinx.coroutines.flow.flow {
+        rows.collect { tags -> emit(tags.filter { it.parentId == parentId }) }
+    }
 
     override suspend fun getChildren(parentId: Long?): List<TagEntity> =
         childrenByParent[parentId] ?: emptyList()
 
-    override suspend fun updateSortOrder(tags: List<TagEntity>) = Unit
+    override suspend fun updateOrderById(tagId: Long, sortOrder: Int, updatedAt: Long): Int {
+        if (allTags.none { it.id == tagId }) return 0
+        allTags = allTags.map {
+            if (it.id == tagId) it.copy(sortOrder = sortOrder, updatedAt = updatedAt) else it
+        }
+        return 1
+    }
 
     override suspend fun insert(tag: TagEntity): Long {
         insertedTags += tag
-        return nextInsertId
+        val id = if (tag.id == 0L) maxOf(nextInsertId, (allTags.maxOfOrNull { it.id } ?: 0L) + 1) else tag.id
+        nextInsertId = maxOf(nextInsertId, id + 1)
+        allTags += tag.copy(id = id)
+        return id
     }
 
-    override suspend fun insertAll(tags: List<TagEntity>): List<Long> = emptyList()
+    override suspend fun insertAll(tags: List<TagEntity>): List<Long> = tags.map { insert(it) }
 
     override suspend fun getAll(): List<TagEntity> = allTags
 
@@ -110,17 +137,26 @@ class FakeTagDao : TagDao {
 
     override suspend fun renameById(tagId: Long, name: String, updatedAt: Long): Int {
         renameCalls += Triple(tagId, name, updatedAt)
+        if (renameResult > 0) {
+            allTags = allTags.map { if (it.id == tagId) it.copy(name = name, updatedAt = updatedAt) else it }
+        }
         return renameResult
     }
 
     override suspend fun deleteById(tagId: Long) {
         deleteCalls += tagId
+        val removed = mutableSetOf(tagId)
+        var size: Int
+        do {
+            size = removed.size
+            allTags.filter { it.parentId?.let(removed::contains) == true }.mapTo(removed) { it.id }
+        } while (removed.size != size)
+        allTags = allTags.filterNot { it.id in removed }
     }
 
     override suspend fun deleteAll() {
         allTags = emptyList()
         insertedTags.clear()
-        childrenByParent = emptyMap()
     }
 }
 
@@ -214,6 +250,14 @@ class FakeTransactionDao : TransactionDao {
         return incomeSumExcludingTagFlow
     }
 
+    override fun observeBudgetTotals(
+        monthStart: Long,
+        monthEnd: Long,
+        weekStart: Long,
+        weekEnd: Long,
+        excludedTagName: String,
+    ): Flow<BudgetTotals> = flowOf(BudgetTotals(0, 0, 0, 0, 0))
+
     override fun observeHeldCents(): Flow<Long> = heldCentsFlow
 
     override suspend fun getWindowTotals(
@@ -252,6 +296,7 @@ class FakeTransactionDao : TransactionDao {
         noteKeyword: String?,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
         filteredCalls += FilterCall(startInclusiveMs, endExclusiveMs, noteKeyword, accountMode, accountId)
         return filteredRowsFlow
@@ -264,6 +309,7 @@ class FakeTransactionDao : TransactionDao {
         tagIds: List<Long>,
         accountMode: Int,
         accountId: Long?,
+        limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
         filteredByTagsCalls += FilterByTagsCall(startInclusiveMs, endExclusiveMs, noteKeyword, tagIds, accountMode, accountId)
         return filteredByTagsRowsFlow
@@ -326,14 +372,6 @@ class FakeTransactionDao : TransactionDao {
         countByAccountIdCalls += accountId
         return countByAccountIdResult
     }
-
-    var countGroupedByAccountIdResult: List<TransactionDao.AccountTransactionCountRow> = emptyList()
-    val countGroupedByAccountIdCalls = mutableListOf<Unit>()
-
-    override suspend fun countGroupedByAccountId(): List<TransactionDao.AccountTransactionCountRow> {
-        countGroupedByAccountIdCalls += Unit
-        return countGroupedByAccountIdResult
-    }
 }
 
 /** [TransferDao] 手写 fake：记录插入/删除调用，观察流与净额聚合流可注入。 */
@@ -351,6 +389,12 @@ class FakeTransferDao : TransferDao {
     val updated = mutableListOf<TransferEntity>()
 
     override fun observeAll(): Flow<List<TransferEntity>> = observeAllFlow
+
+    override fun observeFiltered(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        limit: Int,
+    ): Flow<List<TransferEntity>> = observeAllFlow
 
     override suspend fun getAll(): List<TransferEntity> = allTransfers
 

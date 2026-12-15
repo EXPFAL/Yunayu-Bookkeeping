@@ -13,7 +13,6 @@ import com.expfal.yunayu.domain.usecase.FindMergeCandidatesUseCase
 import com.expfal.yunayu.domain.usecase.MergeTagsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -23,9 +22,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -83,13 +79,10 @@ private data class TagTree(
 /**
  * 「学业关联标签」管理 ViewModel：观察根标签与各根下的子标签树，承载子标签增删改与拖拽排序。
  *
- * 观察链以 `observeChildren(null)` 为根，经 [flatMapLatest] 展开每个根节点各自的子标签流，
- * 用 [combine] 组装为 `Map<Long, List<Tag>>`；任一子流异常由 `.catch` 兜底并置 loading=false。
- * 变更动作统一经 `busy` 防重入，失败映射为 [TagManageUiState.errorMessage] 或一次性
- * [TagManageEvent.Failed] 事件；删除采用「先算影响面、再二次确认」两段式。
- * 整合采用「检测候选 → 三选 → 逐对确认」状态机，检测与合并各自独立 Job 且防重入。
+ * 观察链以 [TagRepository.observeAll] 单 Flow 在内存分组为根→子；异常由 `.catch` 兜底。
+ * 变更动作统一经 `busy` 防重入；删除采用「先算影响面、再二次确认」两段式。
+ * 整合采用「检测候选 → 三选 → 逐对确认」状态机。
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TagManageViewModel @Inject constructor(
     private val tagRepository: TagRepository,
@@ -110,6 +103,9 @@ class TagManageViewModel @Inject constructor(
     /** 候选检测任务句柄，[onCleared] 取消。 */
     private var detectJob: Job? = null
 
+    /** 只由观察链写入；排序挂起期间收到的增删改也应成为失败回滚的基准。 */
+    private var observedChildren: Map<Long, List<Tag>> = emptyMap()
+
     init {
         viewModelScope.launch {
             observeTagTree()
@@ -119,12 +115,13 @@ class TagManageViewModel @Inject constructor(
                     _uiState.update { it.copy(loading = false) }
                 }
                 .collect { tree ->
+                    // 始终刷新回滚基准；排序挂起期间的增删改也要进 UI，失败时按最新观察回滚
+                    observedChildren = tree.childrenByRoot
                     _uiState.update { prev ->
                         prev.copy(
                             loading = false,
                             roots = tree.roots,
                             childrenByRoot = tree.childrenByRoot,
-                            busy = prev.busy,
                         )
                     }
                 }
@@ -205,11 +202,10 @@ class TagManageViewModel @Inject constructor(
 
     /**
      * 拖拽排序提交：先乐观更新 `childrenByRoot` 再经仓储整层重写 sortOrder；
-     * 持久化失败回滚到排序前状态并透出「排序保存失败」。
+     * 持久化失败时恢复最新观察到的子树并透出「排序保存失败」。
      */
     fun onReorder(parentId: Long, reordered: List<Tag>) {
         if (_uiState.value.busy) return
-        val previous = _uiState.value.childrenByRoot
         _uiState.update {
             it.copy(childrenByRoot = it.childrenByRoot + (parentId to reordered), busy = true, errorMessage = null)
         }
@@ -220,7 +216,7 @@ class TagManageViewModel @Inject constructor(
                     if (throwable is CancellationException) throw throwable
                     Log.e(TAG, "Failed to persist sort order", throwable)
                     _uiState.update {
-                        it.copy(busy = false, childrenByRoot = previous, errorMessage = "排序保存失败")
+                        it.copy(busy = false, childrenByRoot = observedChildren, errorMessage = "排序保存失败")
                     }
                     _events.tryEmit(TagManageEvent.Failed)
                 }
@@ -323,17 +319,15 @@ class TagManageViewModel @Inject constructor(
         super.onCleared()
     }
 
-    /** 组装根标签与各根子标签的观察链；根为空时直接发射空映射。 */
+    /** 单次全表 Flow 在内存分组为根 → 子，避免按根扇出 N 路 observeChildren；无子根也保留空列表键。 */
     private fun observeTagTree(): Flow<TagTree> =
-        tagRepository.observeChildren(null).flatMapLatest { roots ->
-            if (roots.isEmpty()) {
-                flowOf(TagTree(roots, emptyMap()))
-            } else {
-                val childFlows: List<Flow<Pair<Long, List<Tag>>>> = roots.map { root ->
-                    tagRepository.observeChildren(root.id).map { children -> root.id to children }
-                }
-                combine(childFlows) { lists -> TagTree(roots, lists.toMap()) }
+        tagRepository.observeAll().map { all ->
+            val byParent = all.groupBy { it.parentId }
+            val roots = byParent[null].orEmpty()
+            val childrenByRoot = roots.associate { root ->
+                root.id to byParent[root.id].orEmpty()
             }
+            TagTree(roots, childrenByRoot)
         }
 
     /** 变更动作统一失败处理：CancellationException 重抛，其余映射错误文案并复位 busy。 */

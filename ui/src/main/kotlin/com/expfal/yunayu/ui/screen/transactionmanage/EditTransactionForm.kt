@@ -15,7 +15,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,11 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.ui.component.LedgerEntryLayout
 import com.expfal.yunayu.ui.component.TagTreeList
+import com.expfal.yunayu.ui.screen.quickadd.NumberPad
 
-/**
- * 交易编辑表单控件：从已删除的 EditTransactionSheet 抽出，供 [EditTransactionScreen] 复用。
- */
 /** 收/支方向切换控件，样式与快捷记账的 [com.expfal.yunayu.ui.screen.quickadd.QuickAddScreen] 对齐。 */
 @Composable
 internal fun EditTypeToggle(
@@ -48,19 +46,29 @@ internal fun EditTypeToggle(
     }
 }
 
-/** 备注输入框。 */
+/** 交易和转账共用数字键盘、操作栏及错误反馈。 */
 @Composable
-internal fun EditNoteField(
-    note: String,
-    onNoteChange: (String) -> Unit,
+internal fun EditEntryLayout(
+    saving: Boolean,
+    saveFailed: Boolean,
+    onDigit: (Char) -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+    fields: @Composable () -> Unit,
 ) {
-    OutlinedTextField(
-        value = note,
-        onValueChange = onNoteChange,
-        placeholder = { Text("备注（可选）") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    LedgerEntryLayout(
+        numberPad = { NumberPad(onDigit = onDigit, onDelete = onDelete) },
+        actions = {
+            Spacer(Modifier.height(12.dp))
+            EditActionsRow(saving, onSave, onCancel)
+        },
+    ) {
+        fields()
+        if (saveFailed) {
+            Text("刚才没保存上，再试一次", color = MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 /** 标签选择行：已选标签以选中态 chip 展示（再次点击取消），「更多」展开标签树选择层。 */
@@ -93,7 +101,7 @@ internal fun EditTagChipsRow(
 
 /** 保存 / 取消操作行。 */
 @Composable
-internal fun EditActionsRow(
+private fun EditActionsRow(
     saving: Boolean,
     onSave: () -> Unit,
     onCancel: () -> Unit,

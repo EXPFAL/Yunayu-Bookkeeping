@@ -14,11 +14,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Yunayu">
 
-        <!-- windowSoftInputMode 保持缺省（adjustUnspecified）：
-             Compose edge-to-edge + WindowInsetsCompat 现代 insets 机制
-             已在内容层处理键盘弹出，adjustResize 会与之冲突导致双重偏移。 -->
+        <!-- Edge-to-edge 下让旧版 Android 也能分发 IME insets；间距由 Compose 消费。 -->
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Yunayu.Splash">

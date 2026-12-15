@@ -109,14 +109,17 @@ object ReportSeriesCalculator {
         previous: List<CategoryExpense>,
         limit: Int = TOP_CATEGORY_CHANGES,
     ): Pair<List<CategoryChange>, List<CategoryChange>> {
-        val prevMap = previous.associateBy { it.tagName }
-        val currMap = current.associateBy { it.tagName }
-        val keys = (prevMap.keys + currMap.keys).toSet()
-        val all = keys.map { name ->
+        // SQL 按标签 ID 聚合，不同父标签下允许重名；无 ID 的历史数据才按名称匹配。
+        fun key(row: CategoryExpense) = row.tagId to row.tagName.takeIf { row.tagId == null }
+        val prevMap = previous.associateBy(::key)
+        val currMap = current.associateBy(::key)
+        val all = (prevMap.keys + currMap.keys).map { id ->
+            val now = currMap[id]
+            val before = prevMap[id]
             CategoryChange(
-                tagName = name,
-                currentCents = currMap[name]?.cents ?: 0L,
-                previousCents = prevMap[name]?.cents ?: 0L,
+                tagName = now?.tagName ?: before?.tagName,
+                currentCents = now?.cents ?: 0L,
+                previousCents = before?.cents ?: 0L,
             )
         }.filter { it.deltaCents != 0L }
 

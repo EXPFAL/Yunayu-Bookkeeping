@@ -44,6 +44,7 @@ object LocalInsightBuilder {
         daysInMonth: Int = 30,
         largeTxnCents: Long? = null,
         windowTransactions: List<RecentTransaction> = emptyList(),
+        periodClosed: Boolean = false,
     ): List<LocalInsight> {
         if (totals.incomeCents == 0L && totals.expenseCents == 0L) {
             return listOf(
@@ -65,6 +66,7 @@ object LocalInsightBuilder {
             addBudgetInsight(
                 insights = insights,
                 periodType = periodType,
+                periodClosed = periodClosed,
                 budgetCents = budgetCents,
                 spentCents = spentInBudgetMonthCents,
                 elapsedDays = elapsedDaysInMonth.coerceAtLeast(1),
@@ -207,6 +209,7 @@ object LocalInsightBuilder {
     private fun addBudgetInsight(
         insights: MutableList<LocalInsight>,
         periodType: ReportPeriodType,
+        periodClosed: Boolean,
         budgetCents: Long,
         spentCents: Long,
         elapsedDays: Int,
@@ -226,7 +229,14 @@ object LocalInsightBuilder {
         } else {
             ""
         }
-        val paceDetail = budgetDetail(periodType, usedRatio, timeRatio, spentCents, budgetCents)
+        val reference = if (periodClosed) "按生成时设置的月预算估算，" else ""
+        val month = when {
+            !periodClosed -> "本月"
+            periodType == ReportPeriodType.WEEKLY -> "截至该周末，当月"
+            else -> "该月"
+        }
+        val paceDetail = "$reference${month}已花 ${formatYuan(spentCents)} / ${formatYuan(budgetCents)} 元" +
+            "（${formatPercent(usedRatio)}），日历进度约 ${formatPercent(timeRatio)}。"
         when {
             gap >= BUDGET_AHEAD_GAP_PERCENT -> {
                 val stockpileNote = if (stockpileCents > 0L) {
@@ -248,21 +258,9 @@ object LocalInsightBuilder {
             else -> insights += LocalInsight(
                 kind = LocalInsightKind.BUDGET,
                 title = "预算进度正常",
-                detail = "本月已用 ${formatPercent(usedRatio)}，时间进度约 ${formatPercent(timeRatio)}。",
+                detail = "$reference${month}已用 ${formatPercent(usedRatio)}，时间进度约 ${formatPercent(timeRatio)}。",
             )
         }
-    }
-
-    private fun budgetDetail(
-        periodType: ReportPeriodType,
-        usedRatio: Double,
-        timeRatio: Double,
-        spentCents: Long,
-        budgetCents: Long,
-    ): String {
-        val prefix = if (periodType == ReportPeriodType.WEEKLY) "结合本月累计：" else ""
-        return "${prefix}已花 ${formatYuan(spentCents)} / ${formatYuan(budgetCents)} 元" +
-            "（${formatPercent(usedRatio)}），日历进度约 ${formatPercent(timeRatio)}。"
     }
 
     private fun foodMixDetail(lifestyle: LifestyleSnapshot): String {

@@ -3,17 +3,15 @@ package com.expfal.yunayu.ui.screen.quickadd
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -24,7 +22,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,16 +46,16 @@ import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.LedgerEntryLayout
+import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.tagDisplayName
 import com.expfal.yunayu.ui.util.vibrateSuccess
+
 /**
- * 「记一笔」全屏页面：替代原 ModalBottomSheet 弹层，彻底解决键盘遮挡问题。
- *
- * 复用 [QuickAddViewModel] 业务逻辑，上部内容区可滚动，下部固定输入区，
- * 键盘弹出时通过 [.imePadding] 标准 insets 链路自适应。
+ * 「记一笔」全屏页面：与编辑页共用 [LedgerEntryLayout] 的滚动和键盘策略。
  *
  * @param onBack 返回首页回调（放弃输入或保存成功后触发）
  * @param onSaved 保存成功后回调；参数为记后反馈文案，由首页 Snackbar 展示并滚动列表
@@ -130,7 +127,7 @@ fun QuickAddScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding(),
+                .consumeWindowInsets(innerPadding),
             uiState = uiState,
             viewModel = viewModel,
             onShowTagPicker = { showTagPicker = true },
@@ -169,13 +166,6 @@ private fun ConfirmDialogIfNeeded(
     }
 }
 
-/**
- * 全屏页面内容区：上部可滚动表单 + 下部固定输入区。
- *
- * F4 退化策略：当可用高度低于固定区+最小内容区阈值时（如小屏/横屏），
- * 整页退化为单一 verticalScroll 布局，固定区并入滚动，避免裁剪。
- * 正常大屏（如 K80 Ultra 竖屏）保持现有固定分区。
- */
 @Composable
 private fun QuickAddScreenContent(
     modifier: Modifier,
@@ -183,118 +173,36 @@ private fun QuickAddScreenContent(
     viewModel: QuickAddViewModel,
     onShowTagPicker: () -> Unit,
 ) {
-    // 固定区预估高度：TopAppBar(64) + NumberPad(252) + Button(52) + padding(60) = 428dp
-    // 最小内容区：NlModeToggle(32) + TypeToggle(32) + AmountDisplay(48) + padding(40) = 152dp
-    // 阈值 = 428 + 152 = 580dp，低于此值退化为单一滚动布局
-    val degradationThresholdDp = 580.dp
-
-    BoxWithConstraints(modifier = modifier) {
-        val isCompact = maxHeight < degradationThresholdDp
-        if (isCompact) {
-            // 退化策略：单一滚动布局，固定区并入滚动
-            CompactLayout(
-                uiState = uiState,
-                viewModel = viewModel,
-                onShowTagPicker = onShowTagPicker,
-            )
-        } else {
-            // 正常布局：上部可滚动 + 下部固定
-            StandardLayout(
-                uiState = uiState,
-                viewModel = viewModel,
-                onShowTagPicker = onShowTagPicker,
-            )
-        }
-    }
-}
-
-/** 标准布局：上部可滚动表单 + 下部固定数字键盘（手动记）；NL 模式表头固定、内容区滚动。 */
-@Composable
-private fun StandardLayout(
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
-    onShowTagPicker: () -> Unit,
-) {
-    Column(Modifier.fillMaxSize()) {
-        if (uiState.nlMode) {
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp),
-            ) {
-                QuickAddFormContent(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onShowTagPicker = onShowTagPicker,
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp),
-            ) {
-                NlParseSection(
-                    inputText = uiState.nlInputText,
-                    parsing = uiState.nlParsing,
-                    saving = uiState.saving,
-                    draft = uiState.nlDraft,
-                    failure = uiState.nlFailure,
-                    nlTagId = uiState.nlTagId,
-                    suggestedTags = uiState.suggestedTags,
-                    rootNameById = uiState.rootNameById,
-                    allTagsByRoot = uiState.allTagsByRoot,
-                    onInputChange = viewModel::onNlInputChange,
-                    onParse = viewModel::onParseNl,
-                    onSave = viewModel::onSaveNl,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp),
-            ) {
-                QuickAddFormContent(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onShowTagPicker = onShowTagPicker,
-                )
-            }
-            FixedInputSection(
-                uiState = uiState,
-                viewModel = viewModel,
-            )
-        }
-        FeedbackSection(uiState = uiState)
-    }
-}
-
-/**
- * 退化布局：单一滚动布局，固定区并入滚动，避免小屏/横屏裁剪。
- *
- * 自动记模式：NL 输入框+解析按钮紧随标签/账户选择，下方保留空白（退化模式下滚动容器处理）。
- * 手动记模式：数字键盘+保存按钮紧随备注输入框。
- */
-@Composable
-private fun CompactLayout(
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
-    onShowTagPicker: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+    LedgerEntryLayout(
+        modifier = modifier,
+        numberPad = {
+            if (!uiState.nlMode) NumberPad(onDigit = viewModel::onDigit, onDelete = viewModel::onDelete)
+        },
+        actions = {
+            if (!uiState.nlMode) SaveEntryButton(uiState, viewModel::onSave)
+        },
     ) {
-        QuickAddFormContent(
-            uiState = uiState,
-            viewModel = viewModel,
-            onShowTagPicker = onShowTagPicker,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        // 自动记模式：NL 输入框+解析按钮紧随内容
+        NlModeToggle(nlMode = uiState.nlMode, onModeChange = viewModel::setNlMode)
+        Spacer(Modifier.height(8.dp))
+        if (!uiState.nlMode) ManualEntryFields(uiState, viewModel)
+        if (uiState.nlMode || !uiState.transferMode) {
+            ExpenseFormBranch(
+                nlMode = uiState.nlMode,
+                noteSuggestedTags = uiState.noteSuggestedTags,
+                suggestedTags = uiState.suggestedTags,
+                allTagsByRoot = uiState.allTagsByRoot,
+                selectedTagId = uiState.selectedTagId,
+                rootNameById = uiState.rootNameById,
+                nlDraftType = uiState.nlDraft?.type,
+                transactionType = uiState.transactionType,
+                accounts = uiState.accounts,
+                selectedAccountId = uiState.selectedAccountId,
+                onSelectTag = viewModel::onSelectTag,
+                onLoadAllTags = viewModel::loadAllTags,
+                onSelectAccount = viewModel::onSelectAccount,
+                onShowTagPicker = onShowTagPicker,
+            )
+        }
         if (uiState.nlMode) {
             NlParseSection(
                 inputText = uiState.nlInputText,
@@ -310,46 +218,27 @@ private fun CompactLayout(
                 onParse = viewModel::onParseNl,
                 onSave = viewModel::onSaveNl,
             )
-            // 退化模式下保留底部空白，保持视觉一致性
-            Spacer(modifier = Modifier.height(100.dp))
-        } else {
-            // 手动记模式：数字键盘+保存按钮
-            FixedInputSection(
-                uiState = uiState,
-                viewModel = viewModel,
-            )
         }
         FeedbackSection(uiState = uiState)
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
-/** 表单内容区：模式切换 + 类型切换 + 金额 + 标签 + 账户 + 备注。 */
 @Composable
-private fun QuickAddFormContent(
+private fun ManualEntryFields(
     uiState: QuickAddUiState,
     viewModel: QuickAddViewModel,
-    onShowTagPicker: () -> Unit,
 ) {
-    NlModeToggle(
-        nlMode = uiState.nlMode,
-        onModeChange = viewModel::setNlMode,
+    TypeToggle(
+        transactionType = uiState.transactionType,
+        transferMode = uiState.transferMode,
+        onTypeChange = viewModel::setType,
+        onTransfer = viewModel::setTransferMode,
     )
-    Spacer(modifier = Modifier.height(8.dp))
-    if (!uiState.nlMode) {
-        TypeToggle(
-            transactionType = uiState.transactionType,
-            transferMode = uiState.transferMode,
-            onTypeChange = viewModel::setType,
-            onTransfer = viewModel::setTransferMode,
-        )
-        // 优化项 1：金额上下间距统一 24dp
-        Spacer(modifier = Modifier.height(12.dp))
-        AmountDisplay(amountText = uiState.amountText)
-        Spacer(modifier = Modifier.height(12.dp))
-    }
-    if (!uiState.nlMode && uiState.transferMode) {
-        TransferFormBranch(
+    Spacer(modifier = Modifier.height(12.dp))
+    AmountDisplay(amountText = uiState.amountText)
+    Spacer(modifier = Modifier.height(12.dp))
+    if (uiState.transferMode) {
+        TransferAccountForm(
             accounts = uiState.accounts,
             fromAccountId = uiState.fromAccountId,
             toAccountId = uiState.toAccountId,
@@ -359,29 +248,13 @@ private fun QuickAddFormContent(
             onNoteChange = viewModel::onTransferNoteChange,
         )
     } else {
-        if (!uiState.nlMode) {
-            ManualNoteField(
-                note = uiState.manualNote,
-                onNoteChange = viewModel::onManualNoteChange,
-            )
-        }
-        ExpenseFormBranch(
-            nlMode = uiState.nlMode,
-            noteSuggestedTags = uiState.noteSuggestedTags,
-            suggestedTags = uiState.suggestedTags,
-            allTagsByRoot = uiState.allTagsByRoot,
-            selectedTagId = uiState.selectedTagId,
-            rootNameById = uiState.rootNameById,
-            nlDraftType = uiState.nlDraft?.type,
-            transactionType = uiState.transactionType,
-            accounts = uiState.accounts,
-            selectedAccountId = uiState.selectedAccountId,
-            onSelectTag = viewModel::onSelectTag,
-            onLoadAllTags = viewModel::loadAllTags,
-            onSelectAccount = viewModel::onSelectAccount,
-            onShowTagPicker = onShowTagPicker,
+        LedgerNoteField(
+            note = uiState.manualNote,
+            onNoteChange = viewModel::onManualNoteChange,
+            enabled = !uiState.saving,
         )
     }
+    Spacer(Modifier.height(8.dp))
 }
 
 /** 金额大字显示（仅手动记模式）。 */
@@ -394,22 +267,6 @@ private fun AmountDisplay(amountText: String) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-/** 手动记模式的备注输入框（转账模式隐藏）。 */
-@Composable
-private fun ManualNoteField(
-    note: String,
-    onNoteChange: (String) -> Unit,
-) {
-    OutlinedTextField(
-        value = note,
-        onValueChange = onNoteChange,
-        placeholder = { Text("备注（可选）") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(modifier = Modifier.height(8.dp))
 }
 
 /** 数字模式三段式切换控件：支出 / 收入 / 转账。 */
@@ -441,29 +298,6 @@ private fun TypeToggle(
             label = { Text("转账") },
         )
     }
-}
-
-/** 转账表单分支块：转出/转入账户 + 备注。 */
-@Composable
-private fun TransferFormBranch(
-    accounts: List<Account>,
-    fromAccountId: Long?,
-    toAccountId: Long?,
-    note: String,
-    onSelectFrom: (Long) -> Unit,
-    onSelectTo: (Long) -> Unit,
-    onNoteChange: (String) -> Unit,
-) {
-    TransferAccountForm(
-        accounts = accounts,
-        fromAccountId = fromAccountId,
-        toAccountId = toAccountId,
-        note = note,
-        onSelectFrom = onSelectFrom,
-        onSelectTo = onSelectTo,
-        onNoteChange = onNoteChange,
-    )
-    Spacer(modifier = Modifier.height(8.dp))
 }
 
 /** 已选标签不在频次列表时，从备注建议或全量树解析出来插到外层 chip 行。 */
@@ -568,46 +402,22 @@ private fun ExpenseFormBranch(
     Spacer(modifier = Modifier.height(8.dp))
 }
 
-/**
- * 下部固定输入区：手动记=数字键盘+保存按钮。
- *
- * 注：自动记模式的 NL 输入框+解析按钮已上移至 StandardLayout/CompactLayout 的内容区，
- * 此函数仅处理手动记模式，自动记模式调用时不应到达此处（由调用方守卫）。
- */
 @Composable
-private fun FixedInputSection(
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 8.dp),
+private fun SaveEntryButton(uiState: QuickAddUiState, onSave: () -> Unit) {
+    Button(
+        onClick = onSave,
+        enabled = !uiState.saving &&
+            parseAmountToCents(uiState.amountText) != null &&
+            (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null)),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
     ) {
-        // 手动记模式：数字键盘+保存按钮
-        NumberPad(
-            onDigit = viewModel::onDigit,
-            onDelete = viewModel::onDelete,
+        Text(
+            when {
+                uiState.saving -> if (uiState.transferMode) "转账中…" else "记一笔中…"
+                uiState.transferMode -> "转账"
+                else -> "记一笔"
+            },
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        Button(
-            onClick = viewModel::onSave,
-            enabled = !uiState.saving &&
-                parseAmountToCents(uiState.amountText) != null &&
-                (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-        ) {
-            Text(
-                text = when {
-                    uiState.saving -> if (uiState.transferMode) "转账中…" else "记一笔中…"
-                    uiState.transferMode -> "转账"
-                    else -> "记一笔"
-                },
-            )
-        }
     }
 }
 
@@ -729,13 +539,7 @@ private fun TransferAccountForm(
         )
         TransferAccountChipsRow(accounts, toAccountId, onSelectTo)
         Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = note,
-            onValueChange = onNoteChange,
-            placeholder = { Text("备注（可选）") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        LedgerNoteField(note = note, onNoteChange = onNoteChange)
     }
 }
 

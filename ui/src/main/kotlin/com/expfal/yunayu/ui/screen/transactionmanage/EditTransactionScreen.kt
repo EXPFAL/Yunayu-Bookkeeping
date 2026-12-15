@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,14 +34,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.ui.component.AccountChipsRow
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
-import com.expfal.yunayu.ui.screen.quickadd.NumberPad
+import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatTime
 import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /**
- * 「交易编辑」全屏页面：复用记一笔布局逻辑，固定头部+固定底部，键盘弹出时内容不动。
+ * 「交易编辑」全屏页面，与转账编辑共用可滚动的 [EditEntryLayout]。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,7 +94,8 @@ fun EditTransactionScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             when {
                 uiState.loading -> {
@@ -112,7 +114,7 @@ fun EditTransactionScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(16.dp))
-                        EditNoteField(note = "", onNoteChange = {})
+                        LedgerNoteField(note = "", onNoteChange = {}, enabled = false)
                     }
                 }
                 uiState.loadFailed -> {
@@ -125,9 +127,13 @@ fun EditTransactionScreen(
                     }
                 }
                 else -> {
-                    // 固定头部：类型切换 + 金额 + 备注 + 标签 + 账户
-                    Column(
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                    EditEntryLayout(
+                        saving = uiState.saving,
+                        saveFailed = uiState.saveFailed,
+                        onDigit = viewModel::onDigit,
+                        onDelete = viewModel::onDelete,
+                        onSave = viewModel::onSave,
+                        onCancel = onBack,
                     ) {
                         EditTypeToggle(
                             transactionType = uiState.transactionType,
@@ -144,9 +150,10 @@ fun EditTransactionScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(16.dp))
-                        EditNoteField(
+                        LedgerNoteField(
                             note = uiState.note,
                             onNoteChange = viewModel::onNoteChange,
+                            enabled = !uiState.saving,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -173,32 +180,6 @@ fun EditTransactionScreen(
                             onSelect = viewModel::onSelectAccount,
                             modifier = Modifier.padding(top = 12.dp),
                         )
-                    }
-
-                    // 固定底部：数字键盘 + 保存/取消
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 28.dp),
-                    ) {
-                        NumberPad(onDigit = viewModel::onDigit, onDelete = viewModel::onDelete)
-                        Spacer(Modifier.height(16.dp))
-                        EditActionsRow(
-                            saving = uiState.saving,
-                            onSave = viewModel::onSave,
-                            onCancel = onBack,
-                        )
-                        if (uiState.saveFailed) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "刚才没保存上，再试一次",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
                     }
                 }
             }

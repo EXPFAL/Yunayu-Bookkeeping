@@ -1,7 +1,7 @@
 package com.expfal.yunayu.domain.usecase
 
 import com.expfal.yunayu.domain.model.Subscription
-import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import kotlin.math.min
@@ -24,7 +24,6 @@ sealed interface PostSubscriptionChargeResult {
 class PostSubscriptionChargeUseCase(
     private val subscriptionRepository: SubscriptionRepository,
     private val tagRepository: TagRepository,
-    private val addTransactionUseCase: AddTransactionUseCase,
 ) {
 
     suspend operator fun invoke(
@@ -33,23 +32,15 @@ class PostSubscriptionChargeUseCase(
     ): PostSubscriptionChargeResult {
         val subscription = subscriptionRepository.getById(subscriptionId) ?: return PostSubscriptionChargeResult.NotFound
         val chargeDueAt = subscription.pendingChargeDueAt() ?: return PostSubscriptionChargeResult.NothingToPost
-        val occurredAt = min(chargeDueAt, System.currentTimeMillis())
-        val tagId = resolveSubscriptionTagId()
-        val note = buildNote(subscription)
-        val transactionId = addTransactionUseCase(
+        val expense = Transaction(
             amountCents = subscription.amountCents,
-            tagId = tagId,
-            occurredAt = occurredAt,
-            type = TransactionType.EXPENSE,
+            tagId = resolveSubscriptionTagId(),
+            occurredAt = min(chargeDueAt, System.currentTimeMillis()),
             accountId = accountId,
-            note = note,
+            note = buildNote(subscription),
         )
-        subscriptionRepository.update(
-            subscription.copy(
-                lastPostedDueAt = chargeDueAt,
-                lastPostedAt = System.currentTimeMillis(),
-            ),
-        )
+        val transactionId = subscriptionRepository.postCharge(subscription, chargeDueAt, expense)
+            ?: return PostSubscriptionChargeResult.NothingToPost
         return PostSubscriptionChargeResult.Success(
             transactionId = transactionId,
             subscriptionName = subscription.name,

@@ -6,7 +6,11 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import com.expfal.yunayu.data.local.entity.ReportEntity
+import com.expfal.yunayu.domain.report.ReportSeriesCalculator
+import com.expfal.yunayu.domain.util.TimeWindows
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
+import java.time.ZoneId
 
 /** 报告基础 DAO。 */
 @Dao
@@ -35,17 +39,29 @@ interface ReportDao {
     @Query("DELETE FROM reports")
     suspend fun deleteAll()
 
-    /**
-     * 将窗口覆盖 [epochMillis] 的报告状态置为 STALE。
-     *
-     * 覆盖口径为半开区间 `[window_start_ms, window_end_ms)`，月报与年报窗口均按此口径存储，
-     * 因此单条更新天然同时命中月报与年报（供报告页手动重试前标脏）。
-     */
+    /** 周/月报引用近六期趋势；年报只比较上年。按自然周期计算首个不再受影响的窗口起点。 */
+    suspend fun invalidateWhereWindowContains(epochMillis: Long) {
+        val date = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+        val length = ReportSeriesCalculator.DEFAULT_SERIES_LENGTH.toLong()
+        invalidateDependentReports(
+            epochMillis,
+            TimeWindows.weekStartMillis(date.plusWeeks(length)),
+            TimeWindows.monthStartMillis(date.plusMonths(length)),
+            TimeWindows.yearWindow(date.year + 1).endExclusiveMs,
+        )
+    }
+
     @Query(
-        "UPDATE reports SET status = 'STALE' " +
-            "WHERE window_start_ms <= :epochMillis AND window_end_ms > :epochMillis",
+        """
+        UPDATE reports SET status = 'STALE'
+        WHERE status != 'STALE' AND window_end_ms > :epochMillis
+          AND (window_start_ms <= :epochMillis
+            OR (report_type = 'WEEKLY' AND window_start_ms < :weekEnd)
+            OR (report_type = 'MONTHLY' AND window_start_ms < :monthEnd)
+            OR (report_type = 'ANNUAL' AND window_start_ms < :yearEnd))
+        """,
     )
-    suspend fun invalidateWhereWindowContains(epochMillis: Long)
+    suspend fun invalidateDependentReports(epochMillis: Long, weekEnd: Long, monthEnd: Long, yearEnd: Long)
 
     /**
      * 批量将窗口覆盖任一时间戳的报告标脏；在同一事务内逐条调用

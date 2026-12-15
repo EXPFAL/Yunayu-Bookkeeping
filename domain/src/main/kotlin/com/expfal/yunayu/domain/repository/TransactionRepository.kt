@@ -1,11 +1,14 @@
 package com.expfal.yunayu.domain.repository
 
 import com.expfal.yunayu.domain.model.AccountFilter
+import com.expfal.yunayu.domain.model.BudgetTotals
 import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.WindowTotals
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 
 /** 交易仓储接口，由 :data 模块实现。 */
 interface TransactionRepository {
@@ -25,14 +28,6 @@ interface TransactionRepository {
      */
     suspend fun updateTransaction(transaction: Transaction)
 
-    /** 观察全部交易，按发生时间倒序。 */
-    /** 全表观察；生产 UI 请改用 [observeRecent] / [observeFiltered]，避免大账本内存膨胀。 */
-    @Deprecated("Prefer observeRecent/observeFiltered; full-table Flow is a memory hazard")
-    fun observeAll(): Flow<List<Transaction>>
-
-    /** 观察挂在指定学业标签下的交易，按发生时间倒序。 */
-    fun observeByTag(tagId: Long): Flow<List<Transaction>>
-
     /**
      * 观察时间窗内的支出总额（分）：`[startInclusiveMs, endExclusiveMs)`，仅统计支出，
      * 无匹配交易时发射 `0`。
@@ -48,6 +43,33 @@ interface TransactionRepository {
         endExclusiveMs: Long,
         excludedTagName: String,
     ): Flow<Long>
+
+    /** 预算周已裁剪至当月。周前只计入 [monthStart, weekStart)，不能用整月减去本周。Room 使用单次聚合。 */
+    fun observeBudgetTotals(
+        monthStart: Long,
+        monthEnd: Long,
+        weekStart: Long,
+        weekEnd: Long,
+        excludedTagName: String,
+    ): Flow<BudgetTotals> {
+        val before = if (monthStart == weekStart) {
+            flowOf(0L)
+        } else {
+            combine(
+                observeIncomeSumExcludingTagBetween(monthStart, weekStart, excludedTagName),
+                observeExpenseSumBetween(monthStart, weekStart),
+            ) { income, expense -> income - expense }
+        }
+        return combine(
+            observeExpenseSumBetween(monthStart, monthEnd),
+            observeIncomeSumExcludingTagBetween(monthStart, monthEnd, excludedTagName),
+            observeExpenseSumBetween(weekStart, weekEnd),
+            observeIncomeSumExcludingTagBetween(weekStart, weekEnd, excludedTagName),
+            before,
+        ) { spent, income, weekSpent, weekIncome, netBefore ->
+            BudgetTotals(spent, income, weekSpent, weekIncome, netBefore)
+        }
+    }
 
     /** 观察最近 [limit] 笔交易摘要（含标签名），按发生时间倒序。 */
     fun observeRecent(limit: Int): Flow<List<RecentTransaction>>
@@ -94,6 +116,7 @@ interface TransactionRepository {
      * `accountFilter` 控制账户维度过滤（全部 / 仅未指定 / 指定账户）；`tagIds` 为空表示不按标签过滤；
      * `startInclusiveMs` / `endExclusiveMs` 为 null 表示不设对应边界；`noteKeyword` 为 null 或空白表示不按
      * 备注过滤。备注关键字的通配符（`%`/`_`/`\`）转义由实现层负责。
+     * [limit] 限制返回行数（默认见 [com.expfal.yunayu.domain.util.LedgerListLimits.MANAGE]）。
      */
     fun observeFiltered(
         startInclusiveMs: Long?,
@@ -101,6 +124,7 @@ interface TransactionRepository {
         tagIds: List<Long>,
         noteKeyword: String?,
         accountFilter: AccountFilter,
+        limit: Int = com.expfal.yunayu.domain.util.LedgerListLimits.MANAGE,
     ): Flow<List<RecentTransaction>>
 
     /** 观察未分类交易数（未挂任何标签），供整理功能入口展示。 */

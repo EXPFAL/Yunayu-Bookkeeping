@@ -12,6 +12,7 @@ import com.expfal.yunayu.domain.report.model.ReportStatus
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
+import com.expfal.yunayu.domain.util.TimeWindows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -54,6 +55,85 @@ class GenerateReportUseCaseTest {
         assertEquals(LocalInsightKind.STORY, report.localInsights.first().kind)
         assertTrue(report.localInsights.any { it.kind != LocalInsightKind.STORY })
         assertTrue(transactionRepository.windowTotalsCalls.size >= 2)
+    }
+
+    @Test
+    fun `current month queries each totals and category window once per generation`() = runTest {
+        val tx = FakeTransactionRepository()
+        val generate = newUseCase(tx, FakeReportRepository())
+        val month = TimeWindows.monthWindowByKey("2026-07")
+        val previous = TimeWindows.previousMonthWindowByKey(month.periodKey)
+        repeat(2) {
+            generate(
+                MONTHLY,
+                month.periodKey,
+                month.startInclusiveMs,
+                month.endExclusiveMs,
+                previous.startInclusiveMs,
+                previous.endExclusiveMs,
+                generatedAtMs = month.startInclusiveMs,
+            )
+            assertEquals(6, tx.windowTotalsCalls.size)
+            assertEquals(6, tx.windowTotalsCalls.distinct().size)
+            assertEquals(2, tx.categoryCalls.size)
+            assertEquals(2, tx.categoryCalls.distinct().size)
+            tx.windowTotalsCalls.clear()
+            tx.categoryCalls.clear()
+        }
+    }
+
+    @Test
+    fun `regenerated February uses February spending and completed calendar progress`() = runTest {
+        val month = TimeWindows.monthWindowByKey("2026-02")
+        val previous = TimeWindows.previousMonthWindowByKey(month.periodKey)
+        val details = listOf(month.endExclusiveMs, TimeWindows.weekWindowByKey("2026-W16").startInclusiveMs).map { now ->
+            val tx = FakeTransactionRepository(currentTotals = WindowTotals(0L, 90_000L))
+            val reports = FakeReportRepository()
+            val generate = GenerateReportUseCase(tx, reports, FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)))
+            generate(
+                MONTHLY,
+                month.periodKey,
+                month.startInclusiveMs,
+                month.endExclusiveMs,
+                previous.startInclusiveMs,
+                previous.endExclusiveMs,
+                generatedAtMs = now,
+            )
+            assertEquals(6, tx.windowTotalsCalls.size)
+            assertTrue(tx.windowTotalsCalls.all { it.second <= month.endExclusiveMs })
+            reports.upserted.single().localInsights.single { it.kind == LocalInsightKind.BUDGET }.detail
+        }
+        assertEquals(details.first(), details.last())
+        assertTrue(details.first().contains("按生成时设置的月预算估算"))
+        assertTrue(details.first().contains("该月已用 90%"))
+        assertTrue(details.first().contains("100%"))
+    }
+
+    @Test
+    fun `closed weekly report stops monthly spending at Sunday and skips live budget advice`() = runTest {
+        val week = TimeWindows.weekWindowByKey("2026-W11")
+        val previous = TimeWindows.previousWeekWindowByKey(week.periodKey)
+        val start = TimeWindows.monthWindowByKey("2026-03").startInclusiveMs
+        val tx = FakeTransactionRepository(
+            currentTotals = WindowTotals(0L, 90_000L),
+            totalsByWindow = mapOf((start to week.endExclusiveMs) to WindowTotals(0L, 95_000L)),
+        )
+        val reports = FakeReportRepository()
+        val generate = GenerateReportUseCase(tx, reports, FakeMonthlyBudgetRepository(MutableStateFlow(100_000L)))
+        generate(
+            ReportPeriodType.WEEKLY,
+            week.periodKey,
+            week.startInclusiveMs,
+            week.endExclusiveMs,
+            previous.startInclusiveMs,
+            previous.endExclusiveMs,
+            generatedAtMs = TimeWindows.monthWindowByKey("2026-04").startInclusiveMs,
+        )
+        assertTrue((start to week.endExclusiveMs) in tx.windowTotalsCalls)
+        assertTrue(tx.windowTotalsCalls.all { it.second <= week.endExclusiveMs })
+        val insights = reports.upserted.single().localInsights
+        assertTrue(insights.single { it.kind == LocalInsightKind.BUDGET }.detail.contains("95%"))
+        assertTrue(insights.none { it.title == "放缓非必要支出节奏" })
     }
 
     @Test
@@ -145,18 +225,16 @@ class GenerateReportUseCaseTest {
         private val prevTotals: WindowTotals = WindowTotals(0L, 0L),
         private val categoryExpenses: List<CategoryExpense> = emptyList(),
         private val windowTransactions: List<RecentTransaction> = emptyList(),
+        private val totalsByWindow: Map<Pair<Long, Long>, WindowTotals> = emptyMap(),
     ) : TransactionRepository {
 
         val windowTotalsCalls = mutableListOf<Pair<Long, Long>>()
+        val categoryCalls = mutableListOf<Pair<Long, Long>>()
         val getBetweenCalls = mutableListOf<Pair<Long, Long>>()
 
         override suspend fun add(transaction: Transaction): Long = 0L
 
         override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> =
             flowOf(0L)
@@ -176,6 +254,7 @@ class GenerateReportUseCaseTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
@@ -195,7 +274,7 @@ class GenerateReportUseCaseTest {
             endExclusiveMs: Long,
         ): WindowTotals {
             windowTotalsCalls += startInclusiveMs to endExclusiveMs
-            return when (windowTotalsCalls.size) {
+            return totalsByWindow[startInclusiveMs to endExclusiveMs] ?: when (windowTotalsCalls.size) {
                 1 -> currentTotals
                 2 -> prevTotals
                 else -> WindowTotals(0L, 0L)
@@ -205,7 +284,10 @@ class GenerateReportUseCaseTest {
         override suspend fun getExpenseByCategory(
             startInclusiveMs: Long,
             endExclusiveMs: Long,
-        ): List<CategoryExpense> = categoryExpenses
+        ): List<CategoryExpense> {
+            categoryCalls += startInclusiveMs to endExclusiveMs
+            return categoryExpenses
+        }
 
         override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 

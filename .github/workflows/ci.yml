@@ -23,8 +23,8 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
 
-      - name: Unit tests and ktlint
-        run: ./gradlew test ktlintCheck --no-daemon
+      - name: Unit tests, ktlint and Room test APK
+        run: ./gradlew test ktlintCheck :data:assembleDebugAndroidTest --no-daemon
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

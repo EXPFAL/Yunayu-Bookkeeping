@@ -259,10 +259,6 @@ class EditTransactionViewModelTest {
             updated += transaction
         }
 
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
-
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(
             startInclusiveMs: Long,
@@ -290,6 +286,7 @@ class EditTransactionViewModelTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
@@ -339,6 +336,7 @@ class EditTransactionViewModelTest {
 
     /** [TagRepository] 手写 fake：按 parentId 返回预置根 / 子标签。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         var rootTags: List<Tag> = emptyList()
         var childrenByParent: Map<Long, List<Tag>> = emptyMap()

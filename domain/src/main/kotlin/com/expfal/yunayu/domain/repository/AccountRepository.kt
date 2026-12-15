@@ -3,6 +3,7 @@ package com.expfal.yunayu.domain.repository
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountDeleteImpact
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
 import kotlinx.coroutines.flow.Flow
 
@@ -51,17 +52,6 @@ interface AccountRepository {
     suspend fun getDeleteImpact(id: Long): AccountDeleteImpact
 
     /**
-     * 一次性获取各账户挂载的交易数（不含转账）。
-     *
-     * 无交易的账户可不出现在结果中（调用方按 0 处理）。默认实现逐账户 [getDeleteImpact]；
-     * 生产实现应覆盖为单次 `GROUP BY account_id` 查询。
-     */
-    suspend fun getTransactionCounts(): Map<Long, Int> =
-        getAccounts().associate { account ->
-            account.id to getDeleteImpact(account.id).affectedTransactionCount
-        }
-
-    /**
      * 删除账户。交易的账户归属由 DB 外键 `ON DELETE SET NULL` 置为「未指定账户」，
      * 不级联删除交易；涉及该账户的转账由外键 `ON DELETE CASCADE` 级联删除。
      */
@@ -77,4 +67,11 @@ interface AccountRepository {
 
     /** 保存上次使用的账户 id；传 `null` 清除记忆（等价于「未选择过账户」）。 */
     suspend fun saveLastUsedAccountId(id: Long?)
+}
+
+/** 仅账户管理需要同时观察账户和交易；其他场景继续使用 [AccountRepository]。 */
+interface AccountManagementRepository : AccountRepository {
+
+    /** 按创建时间、id 升序观察所有账户（包括零笔账户）；仅交易变化时也更新。 */
+    fun observeAccountsWithTransactionCounts(): Flow<List<AccountWithTransactionCount>>
 }

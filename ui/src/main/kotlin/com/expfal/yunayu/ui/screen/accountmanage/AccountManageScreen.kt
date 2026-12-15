@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.ui.util.centsToInitialBalanceText
 import com.expfal.yunayu.ui.util.filterBudgetInput
 import com.expfal.yunayu.ui.util.parseInitialBalanceToCents
@@ -113,15 +114,30 @@ fun AccountManageScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        when {
-            uiState.loading -> LoadingState(Modifier.fillMaxSize().padding(innerPadding))
-            uiState.accounts.isEmpty() -> EmptyState(Modifier.fillMaxSize().padding(innerPadding))
-            else -> AccountList(
-                rows = uiState.accounts,
-                modifier = Modifier.fillMaxSize().padding(innerPadding),
-                onEdit = viewModel::requestEdit,
-                onDelete = viewModel::requestDelete,
-            )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (uiState.loadFailed) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (uiState.accounts.isEmpty()) "账户加载失败" else "账户刷新失败，当前显示上次数据",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::retry) { Text("重试") }
+                }
+            }
+            when {
+                uiState.loading -> LoadingState(Modifier.fillMaxSize())
+                uiState.accounts.isNotEmpty() -> AccountList(
+                    rows = uiState.accounts,
+                    modifier = Modifier.fillMaxSize(),
+                    onEdit = viewModel::requestEdit,
+                    onDelete = viewModel::requestDelete,
+                )
+                !uiState.loadFailed -> EmptyState(Modifier.fillMaxSize())
+            }
         }
     }
 
@@ -160,7 +176,7 @@ fun AccountManageScreen(
 /** 账户列表：每行名称 + 交易数 + 编辑 / 删除入口。 */
 @Composable
 private fun AccountList(
-    rows: List<AccountRow>,
+    rows: List<AccountWithTransactionCount>,
     modifier: Modifier = Modifier,
     onEdit: (Account) -> Unit,
     onDelete: (Account) -> Unit,
@@ -179,7 +195,7 @@ private fun AccountList(
 /** 账户行：名称 + 交易数 + 编辑 / 删除图标。 */
 @Composable
 private fun AccountListRow(
-    row: AccountRow,
+    row: AccountWithTransactionCount,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {

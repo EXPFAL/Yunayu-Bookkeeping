@@ -19,6 +19,7 @@ import com.expfal.yunayu.data.local.entity.AccountEntity
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountDeleteImpact
+import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -239,6 +240,31 @@ class AccountRepositoryImplTest {
             ),
             accounts,
         )
+    }
+
+    @Test
+    fun `joined account rows preserve order initial balances and zero counts without impact queries`() = runTest {
+        val accountDao = FakeAccountDao().apply {
+            accountsWithCountsFlow = flowOf(
+                listOf(
+                    AccountDao.AccountWithCountRow(accountEntity(2L, "微信", 100L, 5_000L), 0),
+                    AccountDao.AccountWithCountRow(accountEntity(1L, "支付宝", 200L), 3),
+                ),
+            )
+        }
+        val transactionDao = FakeTransactionDao()
+        val transferDao = FakeTransferDao()
+        val repository = repository(accountDao, transactionDao, transferDao)
+
+        assertEquals(
+            listOf(
+                AccountWithTransactionCount(Account(2L, "微信", 100L, 5_000L), 0),
+                AccountWithTransactionCount(Account(1L, "支付宝", 200L), 3),
+            ),
+            repository.observeAccountsWithTransactionCounts().first(),
+        )
+        assertTrue(transactionDao.countByAccountIdCalls.isEmpty())
+        assertTrue(transferDao.countByAccountIdCalls.isEmpty())
     }
 
     @Test

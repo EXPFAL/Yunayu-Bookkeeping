@@ -28,6 +28,7 @@ class AddTransactionUseCase(
         accountId: Long? = null,
         note: String? = null,
     ): Long {
+        require(amountCents > 0L) { "金额须大于 0" }
         val id = transactionRepository.add(
             Transaction(
                 amountCents = amountCents,

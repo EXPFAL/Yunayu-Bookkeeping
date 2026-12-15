@@ -21,6 +21,7 @@ import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
 import com.expfal.yunayu.domain.usecase.DeleteTransactionUseCase
 import com.expfal.yunayu.domain.usecase.DeleteTransferUseCase
+import com.expfal.yunayu.domain.util.LedgerListLimits
 import com.expfal.yunayu.domain.util.TimeWindows
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** [TransactionManageViewModel] 的 JVM 单元测试（手写 fake 仓储 + coroutines-test）。 */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,7 +64,7 @@ class TransactionManageViewModelTest {
         assertFalse(vm.uiState.value.loading)
         val expectedStart = TimeWindows.monthStartMillis(LocalDate.now())
         assertEquals(
-            listOf(FilterArgs(expectedStart, null, emptyList(), null, AccountFilter.All)),
+            listOf(FilterArgs(expectedStart, TimeWindows.nextMonthStartMillis(LocalDate.now()), emptyList(), null, AccountFilter.All)),
             txRepo.observeFilteredCalls,
         )
     }
@@ -78,7 +80,8 @@ class TransactionManageViewModelTest {
 
         val call = txRepo.observeFilteredCalls.last()
         assertEquals(TimeWindows.lastNDaysStartMillis(LocalDate.now(), 7), call.startInclusiveMs)
-        assertNull(call.endExclusiveMs)
+        val tomorrow = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals(tomorrow, call.endExclusiveMs)
     }
 
     @Test
@@ -92,7 +95,85 @@ class TransactionManageViewModelTest {
 
         val call = txRepo.observeFilteredCalls.last()
         assertEquals(TimeWindows.monthStartMillis(LocalDate.now()), call.startInclusiveMs)
-        assertNull(call.endExclusiveMs)
+        assertEquals(TimeWindows.nextMonthStartMillis(LocalDate.now()), call.endExclusiveMs)
+    }
+
+    @Test
+    fun `load more exposes older rows and changing filters resets the limit`() = runTest {
+        val repo = FakeTransactionRepository()
+        val page = LedgerListLimits.MANAGE
+        repo.filteredFlow.value = List(page + 1) { recent(it.toLong()) }
+        val vm = viewModel(repo)
+        settle()
+        assertEquals(page, vm.uiState.value.transactions.size)
+        assertTrue(vm.uiState.value.hasMore)
+        vm.loadMore()
+        runCurrent()
+        assertEquals(page + 1, vm.uiState.value.transactions.size)
+        assertFalse(vm.uiState.value.hasMore)
+        vm.selectTimeRange(TimeFilter.ALL)
+        runCurrent()
+        assertEquals(listOf(page + 1, 2 * page + 1, page + 1), repo.limits)
+        assertTrue(vm.uiState.value.hasMore)
+    }
+
+    @Test
+    fun `transfer tab stops transaction query and account rename does not restart transfer query`() = runTest {
+        val repo = FakeTransactionRepository()
+        val accounts = FakeAccountRepository()
+        val transfers = FakeTransferRepository()
+        transfers.transfersFlow.value = List(LedgerListLimits.MANAGE + 1) { transfer(it.toLong(), 7L, 8L) }
+        val vm = viewModel(repo, accountRepo = accounts, transferRepo = transfers)
+        settle()
+        vm.selectTab(ManageTab.TRANSFERS)
+        runCurrent()
+        assertEquals(0, repo.filteredFlow.subscriptionCount.value)
+        assertEquals(1, accounts.accountsFlow.subscriptionCount.value)
+        assertTrue(vm.uiState.value.hasMore)
+        accounts.accountsFlow.value = listOf(Account(7L, "新名称"))
+        runCurrent()
+        assertEquals("新名称", vm.uiState.value.transfers.first().fromAccountName)
+        assertEquals(1, transfers.limits.size)
+        vm.loadMore()
+        runCurrent()
+        assertFalse(vm.uiState.value.hasMore)
+        assertEquals(LedgerListLimits.MANAGE + 1, vm.uiState.value.transfers.size)
+        vm.selectTab(ManageTab.TRANSACTIONS)
+        runCurrent()
+        assertEquals(0, transfers.transfersFlow.subscriptionCount.value)
+    }
+
+    @Test
+    fun `report drill down replaces transfer tab and stale transaction filters`() = runTest {
+        val repo = FakeTransactionRepository()
+        val vm = viewModel(repo)
+        vm.selectAccountFilter(AccountFilter.Specific(7L))
+        vm.onKeywordChange("旧关键词")
+        vm.toggleTagSelection(99L)
+        settle()
+        vm.selectTab(ManageTab.TRANSFERS)
+        runCurrent()
+        vm.applyWindowFilter(100L, 200L, setOf(5L))
+        settle()
+        val state = vm.uiState.value
+        assertEquals(ManageTab.TRANSACTIONS, state.tab)
+        assertEquals(TimeFilter.CUSTOM, state.timeRange)
+        assertEquals("", state.keyword)
+        assertEquals(AccountFilter.All, state.accountFilter)
+        assertEquals(FilterArgs(100L, 200L, listOf(5L), null, AccountFilter.All), repo.observeFilteredCalls.last())
+    }
+
+    @Test
+    fun `one failed query does not disable subsequent filters`() = runTest {
+        val repo = FakeTransactionRepository().apply { filteredError = IllegalStateException("read failed") }
+        val vm = viewModel(repo)
+        settle()
+        assertFalse(vm.uiState.value.loading)
+        repo.filteredError = null
+        repo.filteredFlow.value = listOf(recent(123L))
+        vm.selectTimeRange(TimeFilter.ALL)
+        runCurrent()
+        assertEquals(123L, vm.uiState.value.transactions.single().id)
     }
 
     @Test
@@ -388,6 +469,8 @@ class TransactionManageViewModelTest {
         )
         val vm = viewModel(txRepo, accountRepo = accountRepo, transferRepo = transferRepo)
         settle()
+        vm.selectTab(ManageTab.TRANSFERS)
+        settle()
 
         val row = vm.uiState.value.transfers.single()
         assertEquals(1L, row.id)
@@ -407,6 +490,8 @@ class TransactionManageViewModelTest {
         }
         transferRepo.transfersFlow.value = listOf(transfer(1L, from = 7L, to = 99L))
         val vm = viewModel(txRepo, accountRepo = accountRepo, transferRepo = transferRepo)
+        settle()
+        vm.selectTab(ManageTab.TRANSFERS)
         settle()
 
         val row = vm.uiState.value.transfers.single()
@@ -525,6 +610,7 @@ class TransactionManageViewModelTest {
     private class FakeTransactionRepository : TransactionRepository {
 
         val observeFilteredCalls = mutableListOf<FilterArgs>()
+        val limits = mutableListOf<Int>()
         val filteredFlow = MutableStateFlow<List<RecentTransaction>>(emptyList())
         var filteredError: Throwable? = null
         val deleteCalls = mutableListOf<Long>()
@@ -540,10 +626,6 @@ class TransactionManageViewModelTest {
             deleteGate?.let { it.await() }
             deletedIds += transactionId
         }
-
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
 
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(
@@ -572,8 +654,10 @@ class TransactionManageViewModelTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> {
             observeFilteredCalls += FilterArgs(startInclusiveMs, endExclusiveMs, tagIds, noteKeyword, accountFilter)
+            limits += limit
             filteredError?.let { error -> return flow { throw error } }
             return filteredFlow
         }
@@ -633,6 +717,7 @@ class TransactionManageViewModelTest {
 
     /** [TagRepository] 手写 fake：返回预置根 / 子标签。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
 
         var rootTags: List<Tag> = emptyList()
         var childrenByParent: Map<Long, List<Tag>> = emptyMap()
@@ -679,11 +764,21 @@ class TransactionManageViewModelTest {
     private class FakeTransferRepository : TransferRepository {
 
         val transfersFlow = MutableStateFlow<List<Transfer>>(emptyList())
+        val limits = mutableListOf<Int>()
         val deleteCalls = mutableListOf<Long>()
         val deletedIds = mutableListOf<Long>()
         var deleteError: Throwable? = null
 
         override fun observeTransfers(): Flow<List<Transfer>> = transfersFlow
+
+        override fun observeFiltered(
+            startInclusiveMs: Long?,
+            endExclusiveMs: Long?,
+            limit: Int,
+        ): Flow<List<Transfer>> {
+            limits += limit
+            return transfersFlow
+        }
 
         override suspend fun getById(id: Long): Transfer? = null
 

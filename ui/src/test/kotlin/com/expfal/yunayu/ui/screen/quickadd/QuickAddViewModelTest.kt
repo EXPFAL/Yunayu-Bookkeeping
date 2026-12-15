@@ -350,6 +350,7 @@ class QuickAddViewModelTest {
         val viewModel = viewModel(tagRepo, FakeTransactionRepository())
 
         assertEquals(mapOf(1L to "学习", 2L to "社交"), viewModel.uiState.value.rootNameById)
+        assertEquals(1, tagRepo.treeLoads)
     }
 
     @Test
@@ -390,6 +391,7 @@ class QuickAddViewModelTest {
         val mapping = viewModel.uiState.value.allTagsByRoot
         assertEquals(1, mapping.size)
         assertEquals(listOf(tag(21L, "生活费", parentId = 2L)), mapping[tag(2L, IncomeTags.INCOME_ROOT_NAME)])
+        assertEquals(2, tagRepo.treeLoads)
     }
 
     @Test
@@ -836,6 +838,54 @@ class QuickAddViewModelTest {
     }
 
     @Test
+    fun `editing parsed text invalidates old draft and prevents stale save`() = runTest {
+        val tx = FakeTransactionRepository()
+        val parser = FakeNlParser().apply { generateResult = """{"amount":"20"}""" }
+        val vm = viewModel(txRepo = tx, nlParser = parser)
+        vm.setNlMode(true)
+        vm.onNlInputChange("午饭20")
+        vm.onParseNl()
+        runCurrent()
+        assertNotNull(vm.uiState.value.nlDraft)
+        vm.onNlInputChange("午饭30")
+        vm.onSaveNl()
+        assertNull(vm.uiState.value.nlDraft)
+        assertTrue(tx.added.isEmpty())
+    }
+
+    @Test
+    fun `reopening cancels pending parse and cannot receive the previous draft`() = runTest {
+        val gate = CompletableDeferred<String>()
+        val vm = viewModel(nlParser = FakeNlParser().apply { generateGate = gate })
+        vm.setNlMode(true)
+        vm.onNlInputChange("午饭20")
+        vm.onParseNl()
+        assertTrue(vm.uiState.value.nlParsing)
+        vm.resetForOpen()
+        gate.complete("""{"amount":"20"}""")
+        runCurrent()
+        assertFalse(vm.uiState.value.nlParsing)
+        assertNull(vm.uiState.value.nlDraft)
+    }
+
+    @Test
+    fun `delayed account load does not undo user selection`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val accounts = FakeAccountRepository().apply {
+            this.accounts = listOf(account(1L, "微信"), account(2L, "支付宝"))
+            lastUsedAccountId = 2L
+            loadGate = gate
+        }
+        val vm = viewModel(accountRepo = accounts)
+        vm.resetForOpen()
+        vm.onSelectAccount(1L)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1L, vm.uiState.value.selectedAccountId)
+        assertEquals(1, accounts.loads)
+    }
+
+    @Test
     fun `resetForOpen preselects remembered account`() = runTest {
         val accountRepo = FakeAccountRepository().apply {
             accounts = listOf(account(1L, "微信"), account(2L, "支付宝"))
@@ -1252,13 +1302,14 @@ class QuickAddViewModelTest {
         transferRepo: TransferRepository = FakeTransferRepository(),
         monthlyBudgetEngine: MonthlyBudgetEngine = FakeMonthlyBudgetEngine(),
     ): QuickAddViewModel {
+        val add = AddTransactionUseCase(txRepo, FakeReportRepository())
         val vm = QuickAddViewModel(
             accountRepository = accountRepo,
             tagRepository = tagRepo,
             getRecentCategoriesUseCase = GetRecentCategoriesUseCase(tagRepo),
-            addTransactionUseCase = AddTransactionUseCase(txRepo, FakeReportRepository()),
+            addTransactionUseCase = add,
             parseNaturalLanguageTransactionUseCase = ParseNaturalLanguageTransactionUseCase(nlParser, tagRepo),
-            addParsedTransactionUseCase = AddParsedTransactionUseCase(txRepo, FakeReportRepository()),
+            addParsedTransactionUseCase = AddParsedTransactionUseCase(add),
             recordTransferUseCase = RecordTransferUseCase(transferRepo),
             suggestTagsFromNoteUseCase = SuggestTagsFromNoteUseCase(nlParser, tagRepo),
             monthlyBudgetEngine = monthlyBudgetEngine,
@@ -1291,6 +1342,13 @@ class QuickAddViewModelTest {
 
     /** [TagRepository] 手写 fake：返回预置的最近/根标签，可配置异常模拟加载失败。 */
     private class FakeTagRepository : TagRepository {
+        override fun observeAll(): Flow<List<Tag>> = flowOf(emptyList())
+
+        var treeLoads = 0
+        override suspend fun getAll(): List<Tag> {
+            treeLoads++
+            return super.getAll()
+        }
 
         var recentTags: List<Tag> = emptyList()
         var rootTags: List<Tag> = emptyList()
@@ -1335,6 +1393,8 @@ class QuickAddViewModelTest {
     private class FakeAccountRepository : AccountRepository {
 
         var accounts: List<Account> = emptyList()
+        var loadGate: CompletableDeferred<Unit>? = null
+        var loads = 0
         var lastUsedAccountId: Long? = null
         var accountsError: Throwable? = null
         var lastUsedError: Throwable? = null
@@ -1344,6 +1404,8 @@ class QuickAddViewModelTest {
         override fun observeAccounts(): Flow<List<Account>> = flowOf(accounts)
 
         override suspend fun getAccounts(): List<Account> {
+            loads++
+            loadGate?.await()
             accountsError?.let { throw it }
             return accounts
         }
@@ -1392,10 +1454,6 @@ class QuickAddViewModelTest {
 
         override suspend fun delete(transactionId: Long) = Unit
 
-        override fun observeAll(): Flow<List<Transaction>> = flowOf(emptyList())
-
-        override fun observeByTag(tagId: Long): Flow<List<Transaction>> = flowOf(emptyList())
-
         override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
         override fun observeIncomeSumExcludingTagBetween(
             startInclusiveMs: Long,
@@ -1423,6 +1481,7 @@ class QuickAddViewModelTest {
             tagIds: List<Long>,
             noteKeyword: String?,
             accountFilter: AccountFilter,
+            limit: Int,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
@@ -1452,6 +1511,12 @@ class QuickAddViewModelTest {
         val deletedIds = mutableListOf<Long>()
 
         override fun observeTransfers(): Flow<List<Transfer>> = flowOf(emptyList())
+
+        override fun observeFiltered(
+            startInclusiveMs: Long?,
+            endExclusiveMs: Long?,
+            limit: Int,
+        ): Flow<List<Transfer>> = flowOf(emptyList())
 
         override suspend fun getById(id: Long): Transfer? = null
 

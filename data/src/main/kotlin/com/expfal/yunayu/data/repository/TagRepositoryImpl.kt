@@ -2,6 +2,9 @@ package com.expfal.yunayu.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
 import android.util.Log
+import androidx.room.withTransaction
+import com.expfal.yunayu.data.local.YunayuDatabase
+import com.expfal.yunayu.data.local.dao.ReportDao
 import com.expfal.yunayu.data.local.dao.TagDao
 import com.expfal.yunayu.data.local.dao.TransactionDao
 import com.expfal.yunayu.data.local.entity.TagEntity
@@ -16,16 +19,40 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** 将标签变更与受影响报告的标脏放在同一事务中。 */
+internal fun interface TagWriteTransaction {
+    suspend fun run(change: suspend (ReportDao) -> Unit)
+}
+
 /** [TagRepository] 的 Room 实现。 */
 @Singleton
-class TagRepositoryImpl @Inject constructor(
+class TagRepositoryImpl internal constructor(
     private val tagDao: TagDao,
     private val transactionDao: TransactionDao,
     private val tagMergeExecutor: TagMergeExecutor,
+    private val tagWrite: TagWriteTransaction,
 ) : TagRepository {
+
+    @Inject
+    constructor(
+        tagDao: TagDao,
+        transactionDao: TransactionDao,
+        tagMergeExecutor: TagMergeExecutor,
+        database: YunayuDatabase,
+    ) : this(
+        tagDao,
+        transactionDao,
+        tagMergeExecutor,
+        TagWriteTransaction { change ->
+            database.withTransaction { change(database.reportDao()) }
+        },
+    )
 
     override fun observeChildren(parentId: Long?): Flow<List<Tag>> =
         tagDao.observeChildren(parentId).map { entities -> entities.map { it.toDomain() } }
+
+    override fun observeAll(): Flow<List<Tag>> =
+        tagDao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
     override suspend fun getChildren(parentId: Long?): List<Tag> =
         tagDao.getChildren(parentId).map { it.toDomain() }
@@ -37,10 +64,7 @@ class TagRepositoryImpl @Inject constructor(
         transactionDao.getRecentFrequentTags(sinceEpochMillis, type.name, limit).map { it.tag.toDomain() }
 
     override suspend fun updateSortOrder(tags: List<Tag>) {
-        val now = System.currentTimeMillis()
-        tagDao.updateSortOrder(
-            tags.mapIndexed { index, tag -> tag.toEntity(sortOrder = index, updatedAt = now) },
-        )
+        tagDao.updateSortOrder(tags, System.currentTimeMillis())
     }
 
     override suspend fun addSubTag(parentId: Long, name: String, icon: String?): Long {
@@ -95,21 +119,34 @@ class TagRepositoryImpl @Inject constructor(
     override suspend fun renameTag(tagId: Long, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) throw IllegalArgumentException("标签名不可为空")
-        val all = tagDao.getAll()
-        val target = all.firstOrNull { it.id == tagId }
-            ?: throw IllegalArgumentException("标签不存在：$tagId")
-        if (target.parentId == null) throw IllegalArgumentException("根标签不可重命名")
-        if (all.any { it.id != tagId && it.parentId == target.parentId && it.name == trimmed }) {
-            throw DuplicateTagNameException("父标签 ${target.parentId} 下已存在同名标签「$trimmed」")
+        tagWrite.run { reports ->
+            val all = tagDao.getAll()
+            val target = all.firstOrNull { it.id == tagId }
+                ?: throw IllegalArgumentException("标签不存在：$tagId")
+            if (target.parentId == null) throw IllegalArgumentException("根标签不可重命名")
+            if (target.name == trimmed) return@run
+            if (all.any { it.id != tagId && it.parentId == target.parentId && it.name == trimmed }) {
+                throw DuplicateTagNameException("父标签 ${target.parentId} 下已存在同名标签「$trimmed」")
+            }
+            val affected = tagDao.renameById(tagId, trimmed, System.currentTimeMillis())
+            if (affected == 0) throw IllegalArgumentException("标签不存在：$tagId")
+            invalidateReports(reports, listOf(tagId))
         }
-        val affected = tagDao.renameById(tagId, trimmed, System.currentTimeMillis())
-        if (affected == 0) throw IllegalArgumentException("标签不存在：$tagId")
     }
 
     override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact {
         val all = tagDao.getAll()
         val byId = all.associateBy { it.id }
         if (byId[tagId] == null) throw IllegalArgumentException("标签不存在：$tagId")
+        val ids = subtreeIds(all, tagId)
+        return TagDeleteImpact(
+            subtreeNodeCount = ids.size,
+            affectedTransactionCount = ids.chunked(TAG_ID_BATCH_SIZE).sumOf { transactionDao.countByTagIds(it) },
+            subtreeNames = ids.map { byId.getValue(it).name },
+        )
+    }
+
+    private fun subtreeIds(all: List<TagEntity>, tagId: Long): List<Long> {
         val childrenByParent = all.groupBy { it.parentId }
         val visited = linkedSetOf<Long>()
         val queue = ArrayDeque<Long>()
@@ -119,13 +156,7 @@ class TagRepositoryImpl @Inject constructor(
             if (!visited.add(current)) continue
             childrenByParent[current]?.forEach { queue.add(it.id) }
         }
-        require(visited.isNotEmpty()) { "删除影响面计算异常：子树为空" }
-        val affected = transactionDao.countByTagIds(visited.toList())
-        return TagDeleteImpact(
-            subtreeNodeCount = visited.size,
-            affectedTransactionCount = affected,
-            subtreeNames = visited.map { byId.getValue(it).name },
-        )
+        return visited.toList()
     }
 
     override suspend fun countTransactionsByTagIds(tagIds: Collection<Long>): Map<Long, Int> {
@@ -136,10 +167,22 @@ class TagRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteTag(tagId: Long) {
-        val target = tagDao.getAll().firstOrNull { it.id == tagId }
-            ?: throw IllegalArgumentException("标签不存在：$tagId")
-        if (target.parentId == null) throw IllegalArgumentException("根标签不可删除")
-        tagDao.deleteById(tagId)
+        tagWrite.run { reports ->
+            val all = tagDao.getAll()
+            val target = all.firstOrNull { it.id == tagId }
+                ?: throw IllegalArgumentException("标签不存在：$tagId")
+            if (target.parentId == null) throw IllegalArgumentException("根标签不可删除")
+            // 删除会级联清空交易的 tag_id，必须先按最新子树查出交易时间。
+            invalidateReports(reports, subtreeIds(all, tagId))
+            tagDao.deleteById(tagId)
+        }
+    }
+
+    private suspend fun invalidateReports(reports: ReportDao, tagIds: List<Long>) {
+        val epochs = tagIds.chunked(TAG_ID_BATCH_SIZE)
+            .flatMap { transactionDao.getOccurredAtsByTagIds(it) }
+            .distinct()
+        if (epochs.isNotEmpty()) reports.invalidateWhereAnyWindowContains(epochs)
     }
 
     override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) {
@@ -166,17 +209,8 @@ class TagRepositoryImpl @Inject constructor(
         updatedAt = updatedAt,
     )
 
-    private fun Tag.toEntity(sortOrder: Int, updatedAt: Long): TagEntity = TagEntity(
-        id = id,
-        name = name,
-        parentId = parentId,
-        sortOrder = sortOrder,
-        icon = icon,
-        createdAt = createdAt,
-        updatedAt = updatedAt,
-    )
-
     private companion object {
         const val TAG = "TagRepositoryImpl"
+        const val TAG_ID_BATCH_SIZE = 900 // 兼容 SQLite 999 个绑定参数上限
     }
 }
