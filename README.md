@@ -152,3 +152,5 @@ cd Yunayu-Bookkeeping
 ## 许可证
 
 [MIT](LICENSE) · Copyright (c) 2026 EXPFAL
+
+2.0.0「谷谷歌歌」由 EXPFAL 与 Google Antigravity（Gemini）共同打磨。
