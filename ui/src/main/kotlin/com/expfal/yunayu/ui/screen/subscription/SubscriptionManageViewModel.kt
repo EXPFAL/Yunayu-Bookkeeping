@@ -58,7 +58,7 @@ sealed interface SubscriptionManageEvent {
 
 /**
  * 「订阅开支」ViewModel：观察订阅列表并计算生效项的月均摊合计；
- * 承载增 / 改 / 删、到期提醒与一键记一笔。
+ * 承载增 / 改 / 删、到期窗口展示与一键记一笔。系统到期通知由应用层每日 Worker 发送。
  */
 @HiltViewModel
 class SubscriptionManageViewModel @Inject constructor(

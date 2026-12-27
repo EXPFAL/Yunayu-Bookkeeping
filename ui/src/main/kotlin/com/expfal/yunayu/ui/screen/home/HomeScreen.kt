@@ -104,6 +104,9 @@ private enum class FullScreen {
 /** Intent extra：周日通知点击后打开本周报告详情。 */
 const val EXTRA_OPEN_WEEKLY_REPORT = "com.expfal.yunayu.OPEN_WEEKLY_REPORT"
 
+/** Intent extra：订阅提醒点击后打开订阅管理。 */
+const val EXTRA_OPEN_SUBSCRIPTION_MANAGE = "com.expfal.yunayu.OPEN_SUBSCRIPTION_MANAGE"
+
 /** 首页：月度预算看板卡片置顶，下方最近记录列表，悬浮「快速记账」按钮进入全屏记账页面。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +114,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     openWeeklyReport: Boolean = false,
     onOpenWeeklyReportConsumed: () -> Unit = {},
+    openSubscriptionManage: Boolean = false,
+    onOpenSubscriptionManageConsumed: () -> Unit = {},
 ) {
     var showBudgetSetup by remember { mutableStateOf(false) }
     val pageStackHolder = remember { mutableStateOf(listOf(FullScreen.NONE)) }
@@ -133,6 +138,12 @@ fun HomeScreen(
         reportViewModel.openThisWeekDetail()
         pageStackHolder.value = listOf(FullScreen.NONE, FullScreen.REPORT, FullScreen.REPORT_DETAIL)
         onOpenWeeklyReportConsumed()
+    }
+
+    LaunchedEffect(openSubscriptionManage) {
+        if (!openSubscriptionManage) return@LaunchedEffect
+        pageStackHolder.value = listOf(FullScreen.NONE, FullScreen.SUBSCRIPTION_MANAGE)
+        onOpenSubscriptionManageConsumed()
     }
 
     LaunchedEffect(drawerState) {

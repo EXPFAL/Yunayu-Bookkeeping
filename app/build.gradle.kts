@@ -15,8 +15,8 @@ android {
         applicationId = "com.expfal.yunayu.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.4.1"
     }
 
     // CI 可注入 YUNAYU_KEYSTORE_FILE 使用同一把 debug 钥匙签包；本地无该变量时沿用默认 debug。

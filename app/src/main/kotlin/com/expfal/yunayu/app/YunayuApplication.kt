@@ -2,6 +2,7 @@ package com.expfal.yunayu.app
 
 import android.app.Application
 import android.util.Log
+import com.expfal.yunayu.app.notify.SubscriptionReminderNotifyWorker
 import com.expfal.yunayu.app.notify.WeeklyReportNotifyWorker
 import com.expfal.yunayu.domain.report.EnsureReportsUseCase
 import com.expfal.yunayu.domain.repository.TagRepository
@@ -43,6 +44,7 @@ class YunayuApplication : Application() {
         // 轻量校验可立即跑；报告补生成与种子写入延后，降低冷启动尖峰抢首帧
         verifyDatabase()
         WeeklyReportNotifyWorker.schedule(this)
+        SubscriptionReminderNotifyWorker.schedule(this)
         applicationScope.launch {
             delay(COLD_START_DEFER_MS)
             ensureIncomeTags()

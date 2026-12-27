@@ -68,7 +68,11 @@ class WeeklyReportNotifyWorker(
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
+        if (LocalNotifications.canPost(applicationContext)) {
+            runCatching {
+                NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
+            }
+        }
         return Result.success()
     }
 

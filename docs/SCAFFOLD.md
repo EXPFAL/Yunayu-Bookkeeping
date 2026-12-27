@@ -866,6 +866,7 @@ interface SemesterBudgetEngine {
 - `versionName` 1.1.0 → 1.2.0（周预算余量、支出标签精简、本地生活方式洞察），`versionCode` 2 → 3。
 - `versionName` 1.2.0 → 1.3.0（记账热路径 / 备份加固 / 首页合流与体验打磨、Release R8），`versionCode` 3 → 4。
 - `versionName` 1.3.0 → 1.4.0（账户聚合观察 / 标签排序一致性 / 共用记账布局），`versionCode` 4 → 5。
+- `versionName` 1.4.0 → 1.4.1（通知运行时权限 / 订阅到期轻提醒），`versionCode` 5 → 6。
 
 ### 22.5 已知限制
 
@@ -1030,6 +1031,8 @@ interface SemesterBudgetEngine {
 - 报告详情：概览、双环比、预算块、可点分类、本地洞察卡、仅当有 `analysisText` 时显示 AI。
 - 分类下钻：`HomeScreen` → `TransactionManageScreen(initialStart/End/TagIds)` + `applyWindowFilter`。
 - `WeeklyReportNotifyWorker`：PeriodicWork 下周日提醒「本周消费复盘已更新」。
+- Android 13+ 首次进入 `MainActivity` 申请 `POST_NOTIFICATIONS`；未授权时 Worker 不投递。
+- `SubscriptionReminderNotifyWorker`：每日 10:00 调用 `CheckSubscriptionRemindersUseCase`，扣费日在 0–3 天内且未推送过则发轻通知。
 
 ---
 
