@@ -1,9 +1,11 @@
 package com.expfal.yunayu.ui.screen.subscription
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,23 +13,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -36,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +69,7 @@ import com.expfal.yunayu.domain.model.initialBillingStartAt
 import com.expfal.yunayu.domain.model.monthlyAmortizedCents
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.CategoryBadge
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.util.centsToInitialBalanceText
 import com.expfal.yunayu.ui.util.filterBudgetInput
@@ -68,7 +79,7 @@ import com.expfal.yunayu.ui.util.parseDateToStartOfDayMillis
 import com.expfal.yunayu.ui.util.parseInitialBalanceToCents
 
 /**
- * 「订阅开支」全屏：顶部总览（月均摊 / 折合年费），下方订阅项列表。
+ * 「订阅开支」全屏：顶部纯白总览主卡（月均摊 / 折合年费 / 一键记入到期项），下方订阅项卡片列表。
  *
  * 年付、季付项按 12 / 3 折算月均摊，便于与月度预算对照；支持暂停单项而不删除。
  */
@@ -111,23 +122,47 @@ fun SubscriptionManageScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("订阅开支") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+                title = { Text("订阅开支", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = handleBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
-                    TextButton(
+                    Surface(
                         onClick = {
                             showAddDialog = true
                             addSubmitted = false
                             viewModel.clearError()
                         },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.padding(end = 16.dp),
                     ) {
-                        Text("添加")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "添加",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 },
             )
@@ -199,7 +234,9 @@ fun SubscriptionManageScreen(
     uiState.pendingDelete?.let { subscription ->
         AlertDialog(
             onDismissRequest = { viewModel.cancelDelete() },
-            title = { Text("删除订阅") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.large,
+            title = { Text("删除订阅", fontWeight = FontWeight.Bold) },
             text = { Text("删除「${subscription.name}」？此操作不可恢复") },
             confirmButton = {
                 TextButton(onClick = { viewModel.confirmDelete() }) {
@@ -222,27 +259,10 @@ private fun SubscriptionContent(
     onSelectAccount: (Long?) -> Unit,
 ) {
     LazyColumn(
-        modifier = modifier.padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (uiState.accounts.isNotEmpty()) {
-            item(key = "account") {
-                Column {
-                    Text(
-                        "记一笔账户",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    AccountChipsRow(
-                        accounts = uiState.accounts,
-                        selectedAccountId = uiState.selectedAccountId,
-                        onSelect = onSelectAccount,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-        }
         item(key = "summary") {
             SubscriptionSummaryCard(
                 totalMonthlyCents = uiState.totalMonthlyCents,
@@ -251,21 +271,45 @@ private fun SubscriptionContent(
                 onPostAllDue = onPostAllDue,
                 busy = uiState.busy,
             )
-            Spacer(Modifier.height(8.dp))
+        }
+        if (uiState.accounts.isNotEmpty()) {
+            item(key = "account") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "记一笔默认账户",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    AccountChipsRow(
+                        accounts = uiState.accounts,
+                        selectedAccountId = uiState.selectedAccountId,
+                        onSelect = onSelectAccount,
+                    )
+                }
+            }
         }
         if (uiState.subscriptions.isEmpty()) {
             item(key = "empty") {
-                Text(
-                    "暂无订阅项，点右上角添加",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
-                )
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "暂无订阅项，点右上角「添加」新建",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp),
+                    )
+                }
             }
         } else {
             items(uiState.subscriptions, key = { it.id }) { subscription ->
                 SubscriptionRow(
                     subscription = subscription,
+                    tagName = resolveSubscriptionLeafTagName(uiState.allTagsByRoot, subscription.tagId),
                     onEdit = { onEdit(subscription) },
                     onDelete = { onDelete(subscription) },
                     onPostCharge = { onPostCharge(subscription.id) },
@@ -286,37 +330,72 @@ private fun SubscriptionSummaryCard(
 ) {
     val yearlyCents = totalMonthlyCents * 12
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text("订阅总览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "月均摊",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (dueCount > 0) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                ) {
+                    Text(
+                        text = when {
+                            dueCount > 0 -> "$dueCount 项待记"
+                            activeCount > 0 -> "$activeCount 项生效"
+                            else -> "暂无生效"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (dueCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "月均摊 ${formatCents(totalMonthlyCents)}",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = "折合年费 ${formatCents(yearlyCents)}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "¥ ${formatCents(totalMonthlyCents)}",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = when {
-                    activeCount == 0 -> "暂无生效中的订阅"
-                    dueCount > 0 -> "共 $activeCount 项生效 · $dueCount 项待记一笔"
-                    else -> "共 $activeCount 项生效中"
-                },
-                style = MaterialTheme.typography.bodySmall,
+                text = "折合年费 ¥ ${formatCents(yearlyCents)}",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (dueCount > 0) {
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = onPostAllDue, enabled = !busy) {
-                    Text("全部记一笔（$dueCount）")
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = onPostAllDue,
+                    enabled = !busy,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                ) {
+                    Text("一键记入到期订阅（$dueCount）", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -326,6 +405,7 @@ private fun SubscriptionSummaryCard(
 @Composable
 private fun SubscriptionRow(
     subscription: Subscription,
+    tagName: String?,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onPostCharge: () -> Unit,
@@ -337,73 +417,174 @@ private fun SubscriptionRow(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val dueWithinWindow = subscription.isActive && subscription.isDueWithin(SUBSCRIPTION_DUE_WINDOW_DAYS)
+    val overdue = subscription.isActive && subscription.isOverdue()
     val dueLabel = when {
         !subscription.isActive -> null
-        subscription.isOverdue() -> "已到期"
+        overdue -> "已到期"
         subscription.daysUntilDue() == 0L -> "今天扣费"
         subscription.daysUntilDue() > 0L -> "${subscription.daysUntilDue()} 天后"
         else -> null
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(subscription.name, style = MaterialTheme.typography.bodyLarge, color = alphaColor)
-                if (!subscription.isActive) {
+        Column {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CategoryBadge(
+                        tagName = tagName ?: "软件订阅",
+                        isIncome = false,
+                        size = 38.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = subscription.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = alphaColor,
+                            )
+                            if (!subscription.isActive) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = "已暂停",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "¥${formatCents(subscription.amountCents)} / ${subscription.billingCycle.displayLabel()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "月均",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "¥${formatCents(subscription.monthlyAmortizedCents)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (subscription.isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        " · 已暂停",
+                        text = "下期扣费 ${formatDate(subscription.nextChargeDueAt())}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (dueLabel != null) {
+                        val badgeBg = when {
+                            overdue -> MaterialTheme.colorScheme.errorContainer
+                            dueWithinWindow -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val badgeFg = when {
+                            overdue -> MaterialTheme.colorScheme.error
+                            dueWithinWindow -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(shape = CircleShape, color = badgeBg) {
+                            Text(
+                                text = dueLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = badgeFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                subscription.note?.let { note ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = note,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            Text(
-                text = "${formatCents(subscription.amountCents)} / ${subscription.billingCycle.displayLabel()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
             )
-            Text(
-                text = buildString {
-                    append("起始 ${formatDate(subscription.billingStartAt)}")
-                    append(" · 本期扣费 ${formatDate(subscription.nextChargeDueAt())}")
-                    if (dueLabel != null) append(" · $dueLabel")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (subscription.isOverdue()) {
-                    MaterialTheme.colorScheme.error
-                } else if (dueWithinWindow) {
-                    MaterialTheme.colorScheme.tertiary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            subscription.note?.let { note ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    note,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "起始 ${formatDate(subscription.billingStartAt)}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = "月均 ${formatCents(subscription.monthlyAmortizedCents)}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (subscription.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (dueWithinWindow) {
-                TextButton(onClick = onPostCharge, enabled = !busy) {
-                    Text("记一笔")
+                if (dueWithinWindow) {
+                    Surface(
+                        onClick = onPostCharge,
+                        enabled = !busy,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.padding(end = 4.dp),
+                    ) {
+                        Text(
+                            text = "记一笔",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "编辑",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "删除",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
-        }
-        IconButton(onClick = onEdit) {
-            Icon(Icons.Default.Edit, contentDescription = "编辑")
-        }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -440,10 +621,18 @@ private fun SubscriptionFormDialog(
     val lastPostedDueAt = lastPostedDueText.trim().takeIf { it.isNotEmpty() }?.let { parseDateToStartOfDayMillis(it) }
     val lastPostedDueInvalid = lastPostedDueText.trim().isNotEmpty() && lastPostedDueAt == null
     val lastPostedBeforeStart = billingStartAt != null && lastPostedDueAt != null && lastPostedDueAt < billingStartAt
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -455,6 +644,8 @@ private fun SubscriptionFormDialog(
                     onValueChange = { name = it },
                     label = { Text("名称") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -463,74 +654,95 @@ private fun SubscriptionFormDialog(
                     onValueChange = { amountText = filterBudgetInput(it) },
                     label = { Text("单次扣费（元）") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
-                Text("计费周期", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "计费周期",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SubscriptionBillingCycle.entries.forEach { option ->
-                        FilterChip(
+                        FormPill(
+                            label = option.displayLabel(),
                             selected = cycle == option,
                             onClick = { cycle = option },
-                            label = { Text(option.displayLabel()) },
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("备注（可选）") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
-                Text("记账标签（可选）", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "记账标签（可选）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (tagId != null) {
-                        FilterChip(
+                        FormPill(
+                            label = resolveSubscriptionTagName(allTagsByRoot, tagId) ?: "已选标签",
                             selected = true,
                             onClick = { tagId = null },
-                            label = { Text(resolveSubscriptionTagName(allTagsByRoot, tagId) ?: "已选标签") },
                         )
                     }
-                    AssistChip(
+                    FormPill(
+                        label = if (tagId == null) "选择标签 ›" else "更换 ›",
+                        selected = false,
                         onClick = { showTagPicker = true },
-                        label = { Text(if (tagId == null) "选择标签" else "更换") },
                     )
                 }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "未选时记一笔仍挂「学习 · 订阅」",
+                    "未选时记一笔仍挂「学习 · 软件订阅」",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (accounts.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("默认账户（可选）", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "默认账户（可选）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
                     AccountChipsRow(
                         accounts = accounts,
                         selectedAccountId = defaultAccountId,
                         onSelect = { defaultAccountId = it },
                     )
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         "未选时记一笔使用页面上当场选择的账户",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = billingStartText,
                     onValueChange = { billingStartText = it },
                     label = { Text("起始日（yyyy-MM-dd）") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -540,6 +752,8 @@ private fun SubscriptionFormDialog(
                     label = { Text("已记至（可选）") },
                     placeholder = { Text("账本已记过的最后一期扣费日") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                     isError = lastPostedDueInvalid || lastPostedBeforeStart,
                     supportingText = {
@@ -556,15 +770,15 @@ private fun SubscriptionFormDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("计入总览")
+                    Text("计入总览", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = isActive, onCheckedChange = { isActive = it })
                 }
                 if (amountCents != null && amountCents > 0) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "月均摊约 ${formatCents(cycle.monthlyAmortizedCents(amountCents))}",
+                        text = "月均摊约 ¥${formatCents(cycle.monthlyAmortizedCents(amountCents))}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 if (errorMessage != null) {
@@ -593,7 +807,9 @@ private fun SubscriptionFormDialog(
     if (showTagPicker) {
         AlertDialog(
             onDismissRequest = { showTagPicker = false },
-            title = { Text("选择标签") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.large,
+            title = { Text("选择标签", fontWeight = FontWeight.Bold) },
             text = {
                 if (allTagsByRoot.isEmpty()) {
                     Text("暂无可用标签", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -615,12 +831,48 @@ private fun SubscriptionFormDialog(
     }
 }
 
+@Composable
+private fun FormPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
 private fun resolveSubscriptionTagName(allTagsByRoot: Map<Tag, List<Tag>>, tagId: Long?): String? {
     if (tagId == null) return null
     allTagsByRoot.forEach { (root, children) ->
         if (root.id == tagId) return root.name
         children.firstOrNull { it.id == tagId }?.let { child ->
             return TagTreeLoader.displayName(child, mapOf(root.id to root.name))
+        }
+    }
+    return null
+}
+
+private fun resolveSubscriptionLeafTagName(allTagsByRoot: Map<Tag, List<Tag>>, tagId: Long?): String? {
+    if (tagId == null) return null
+    allTagsByRoot.forEach { (root, children) ->
+        if (root.id == tagId) return root.name
+        children.firstOrNull { it.id == tagId }?.let { child ->
+            return child.name
         }
     }
     return null

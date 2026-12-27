@@ -6,7 +6,6 @@ import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.nl.model.NlTransactionDraft
 import com.expfal.yunayu.domain.report.model.Report
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.repository.ReportRepository
@@ -22,15 +21,12 @@ import org.junit.jupiter.api.Test
 class AddTransactionUseCaseTest {
 
     @Test
-    fun `manual and parsed entries reject nonpositive amounts before any write`() = runTest {
+    fun `rejects nonpositive amounts before any write`() = runTest {
         val repository = FakeTransactionRepository()
         val reports = FakeReportRepository()
         val manual = AddTransactionUseCase(repository, reports)
-        val parsed = AddParsedTransactionUseCase(manual)
         for (amount in listOf(0L, -1L)) {
             assertTrue(runCatching { manual(amount, null) }.exceptionOrNull() is IllegalArgumentException)
-            val draft = NlTransactionDraft(amountCents = amount, occurredAtEpochMillis = 1L)
-            assertTrue(runCatching { parsed(draft) }.exceptionOrNull() is IllegalArgumentException)
         }
         assertTrue(repository.added.isEmpty())
         assertTrue(reports.invalidateCalls.isEmpty())

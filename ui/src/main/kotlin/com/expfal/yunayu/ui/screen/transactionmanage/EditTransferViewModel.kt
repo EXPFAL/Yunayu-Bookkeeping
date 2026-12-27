@@ -113,6 +113,12 @@ class EditTransferViewModel @Inject constructor(
         }
     }
 
+    /** 清空金额输入。 */
+    fun onClear() {
+        if (_uiState.value.saving) return
+        _uiState.update { it.copy(amountText = "", validationError = null) }
+    }
+
     fun onOperator(operator: Char) {
         if (_uiState.value.saving) return
         _uiState.update { it.copy(amountText = appendAmountOperator(it.amountText, operator), validationError = null) }

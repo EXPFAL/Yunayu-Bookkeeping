@@ -1,8 +1,8 @@
 package com.expfal.yunayu.ui.screen.transactionmanage
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,19 +30,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.AccountChipsRow
 import com.expfal.yunayu.ui.component.AmountExpressionDisplay
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
 import com.expfal.yunayu.ui.component.LedgerNoteField
-import com.expfal.yunayu.ui.util.formatTime
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /**
- * 「交易编辑」全屏页面，与转账编辑共用可滚动的 [EditEntryLayout]。
+ * 「交易编辑」全屏页面：风格与「记一笔」完全统一。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,14 +78,30 @@ fun EditTransactionScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("编辑记录") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 navigationIcon = {
                     IconButton(onClick = { if (!uiState.saving) onBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",
+                        )
+                    }
+                },
+                title = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 40.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EditTypeToggle(
+                            transactionType = uiState.transactionType,
+                            onTypeChange = viewModel::setType,
                         )
                     }
                 },
@@ -98,21 +116,12 @@ fun EditTransactionScreen(
         ) {
             when {
                 uiState.loading -> {
-                    // 加载中显示空表单骨架，避免闪烁
-                    Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                        EditTypeToggle(
-                            transactionType = uiState.transactionType,
-                            onTypeChange = viewModel::setType,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = "¥ 0",
-                            style = MaterialTheme.typography.displayLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(16.dp))
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Spacer(Modifier.height(4.dp))
+                        AmountExpressionDisplay(amountText = "")
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(12.dp))
                         LedgerNoteField(note = "", onNoteChange = {}, enabled = false)
                     }
                 }
@@ -122,56 +131,51 @@ fun EditTransactionScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("加载失败，请重试")
+                        Text("加载失败，请重试", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 else -> {
+                    val saveEnabled = !uiState.saving && resolvedAmountCents(uiState.amountText) != null
                     EditEntryLayout(
                         saving = uiState.saving,
+                        saveEnabled = saveEnabled,
                         saveFailed = uiState.saveFailed,
                         onDigit = viewModel::onDigit,
                         onDelete = viewModel::onDelete,
-                        onOperator = viewModel::onOperator,
-                        onEvaluate = viewModel::onEvaluate,
+                        onClear = viewModel::onClear,
                         onSave = viewModel::onSave,
-                        onCancel = onBack,
                     ) {
-                        EditTypeToggle(
-                            transactionType = uiState.transactionType,
-                            onTypeChange = viewModel::setType,
-                        )
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(4.dp))
                         AmountExpressionDisplay(amountText = uiState.amountText)
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(12.dp))
+                        EditTagChipsRow(
+                            selectedTagId = uiState.selectedTagId,
+                            selectedTagName = uiState.selectedTagName,
+                            isIncome = uiState.transactionType == TransactionType.INCOME,
+                            onSelectTag = viewModel::onSelectTag,
+                            onOpenTagPicker = { showTagPicker = true },
+                        )
+                        if (uiState.accounts.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            AccountChipsRow(
+                                accounts = uiState.accounts,
+                                selectedAccountId = uiState.selectedAccountId,
+                                onSelect = viewModel::onSelectAccount,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
                         LedgerNoteField(
                             note = uiState.note,
                             onNoteChange = viewModel::onNoteChange,
                             enabled = !uiState.saving,
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "时间  " + formatTime(uiState.occurredAt),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !uiState.saving) {
-                                    showDateTimePicker = true
-                                }
-                                .padding(vertical = 8.dp),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        EditTagChipsRow(
-                            selectedTagId = uiState.selectedTagId,
-                            selectedTagName = uiState.selectedTagName,
-                            onSelectTag = viewModel::onSelectTag,
-                            onOpenTagPicker = { showTagPicker = true },
-                        )
-                        AccountChipsRow(
-                            accounts = uiState.accounts,
-                            selectedAccountId = uiState.selectedAccountId,
-                            onSelect = viewModel::onSelectAccount,
-                            modifier = Modifier.padding(top = 12.dp),
+                        Spacer(Modifier.height(10.dp))
+                        EditTimePill(
+                            occurredAt = uiState.occurredAt,
+                            enabled = !uiState.saving,
+                            onClick = { showDateTimePicker = true },
                         )
                     }
                 }

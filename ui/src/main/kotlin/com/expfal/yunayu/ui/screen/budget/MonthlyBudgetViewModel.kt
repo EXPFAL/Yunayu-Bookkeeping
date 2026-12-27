@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
+import com.expfal.yunayu.domain.usecase.RecentMonthExpense
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,11 +29,20 @@ import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
+/** 基于近两月实际开支推导出的月度预算推荐档位。 */
+data class BudgetRecommendation(
+    val label: String,
+    val yuanText: String,
+    val cents: Long,
+)
+
 /** 月度预算看板 UI 状态快照。 */
 data class MonthlyBudgetUiState(
     val loading: Boolean = true,
     val budgetCents: Long = 0L,
     val snapshot: MonthlyBudgetSnapshot? = null,
+    val recentExpenses: List<RecentMonthExpense> = emptyList(),
+    val recommendations: List<BudgetRecommendation> = emptyList(),
     val saving: Boolean = false,
 )
 
@@ -47,12 +57,7 @@ sealed interface MonthlyBudgetEvent {
 }
 
 /**
- * 月度预算看板 ViewModel：观察预算额度与其月度快照，并承载预算额度的保存动作。
- *
- * 观察链以 [todayTicks] 为统一时间源：立即发射当前毫秒、随后 delay 到本地次日零点循环
- * 发射，同一 `now` 派生 LocalDate（systemDefault 口径）供快照计算复用，保证跨午夜自推进。
- * 预算额度流与快照流经 [combine] 同步组装；预算未设置时仓储发射 `0`，由 UI 转译为引导态。
- * 保存经 [events] 一次性发射，缓冲为 1 且满时丢弃最旧（沿用 Sprint 1 修复后的事件模式）。
+ * 月度预算看板 ViewModel：观察预算额度与其月度快照，推导近两月智能推荐，并承载保存动作。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -75,11 +80,24 @@ open class MonthlyBudgetViewModel @Inject constructor(
             todayTicks()
                 .flatMapLatest { now ->
                     val today = todayFromMillis(now)
+                    val recent = runCatching { monthlyBudgetEngine.getRecentMonthsExpenses(today) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            Log.w(TAG, "Failed to load recent month expenses", throwable)
+                        }
+                        .getOrDefault(emptyList())
+                    val recommendations = buildBudgetRecommendations(recent)
                     combine(
                         monthlyBudgetRepository.observeMonthlyBudgetCents(),
                         monthlyBudgetEngine.observeSnapshot(today),
                     ) { budgetCents, snapshot ->
-                        MonthlyBudgetUiState(loading = false, budgetCents = budgetCents, snapshot = snapshot)
+                        MonthlyBudgetUiState(
+                            loading = false,
+                            budgetCents = budgetCents,
+                            snapshot = snapshot,
+                            recentExpenses = recent,
+                            recommendations = recommendations,
+                        )
                     }
                 }
                 .catch { throwable ->
@@ -139,6 +157,35 @@ open class MonthlyBudgetViewModel @Inject constructor(
     private companion object {
         const val TAG = "MonthlyBudgetViewModel"
     }
+}
+
+/**
+ * 依据近期月度实际支出生成最多 3 档去重后的智能预算建议（偏省 / 均值 / 留余量）。
+ * 均花 < ¥1000 按 ¥50 取整，否则按 ¥100 取整。
+ */
+internal fun buildBudgetRecommendations(
+    recentExpenses: List<RecentMonthExpense>,
+): List<BudgetRecommendation> {
+    if (recentExpenses.isEmpty()) return emptyList()
+    val avgCents = recentExpenses.sumOf { it.expenseCents } / recentExpenses.size
+    if (avgCents <= 0L) return emptyList()
+    val step = if (avgCents < 100_000L) 5_000L else 10_000L
+    fun roundToStep(cents: Long): Long = ((cents + step / 2) / step).coerceAtLeast(1L) * step
+    val baseLabel = if (recentExpenses.size >= 2) "近两月均" else "参考实际"
+    val candidates = listOf(
+        "偏省" to roundToStep(avgCents * 90 / 100),
+        baseLabel to roundToStep(avgCents),
+        "留余量" to roundToStep(avgCents * 110 / 100),
+    )
+    return candidates
+        .distinctBy { it.second }
+        .map { (label, cents) ->
+            BudgetRecommendation(
+                label = label,
+                yuanText = (cents / 100L).toString(),
+                cents = cents,
+            )
+        }
 }
 
 /**

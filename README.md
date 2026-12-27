@@ -1,118 +1,153 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" height="96" alt="云娅记账" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" height="96" alt="Yunayu · 云娅记账" />
 </p>
 
-<h1 align="center">云娅记账</h1>
+<h1 align="center">Yunayu · 云娅记账</h1>
 
 <p align="center">
-  <strong>Yunayu</strong> · 读「云娅」<br />
-  本地优先 · 学生向 · Android 原生记账
+  <strong>2.0.0「谷谷歌歌」</strong> · 100% 离线 · 学生向 Android 原生记账<br />
+  奶油白 × 樱粉 · 零网络权限 · 3 秒记一笔，账本永远只留在你的手机里
 </p>
 
 <p align="center">
-  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><img src="https://img.shields.io/github/v/release/EXPFAL/Yunayu-Bookkeeping?style=flat-square&label=最新版" alt="Latest release" /></a>
+  <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><img src="https://img.shields.io/github/v/release/EXPFAL/Yunayu-Bookkeeping?style=flat-square&label=最新版本&color=E27890" alt="Latest release" /></a>
   <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/EXPFAL/Yunayu-Bookkeeping/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white&style=flat-square" alt="Android API 26+" />
   <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white&style=flat-square" alt="Kotlin Compose" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT" /></a>
+  <img src="https://img.shields.io/badge/离线-零网络权限-7A4F4F?style=flat-square" alt="100% Offline" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F2B8C6?style=flat-square" alt="MIT" /></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest"><strong>下载最新 APK</strong></a>
   ·
-  <a href="#功能">功能</a>
+  <a href="#200-谷谷歌歌焕新亮点">2.0 焕新</a>
   ·
-  <a href="#隐私与数据">隐私</a>
+  <a href="#核心功能">核心功能</a>
   ·
-  <a href="#快速开始">构建</a>
+  <a href="#隐私承诺">隐私承诺</a>
+  ·
+  <a href="#快速开始">构建与测试</a>
 </p>
 
-## 为什么做它
+---
 
-记一笔要快，预算要看得见，学业和生活要能分清楚——而且数据最好不要离开手机。
+## 关于 2.0.0「谷谷歌歌」
 
-**云娅记账**面向个人使用的学生场景：本机 Room + DataStore，无账号、无云同步、无广告。首页 FAB + 自绘数字键盘大约 3 秒记一笔；也可以写「昨天图书馆咖啡 28」，由可选的 OpenAI 兼容 API 解析。
+**Yunayu（云娅记账）** 是一款为学生与个人日常打造的 Android 原生记账应用。
 
-## 功能
+在经历 1.x 阶段对自然语言记账、云端 AI 解析和离线快照报告的反复试错后，**2.0.0「谷谷歌歌」** 做了一次彻底的减法与重塑——**砍掉几乎不用的联网 AI 与 `INTERNET` 权限**，把全部精力放回「打开即记、一眼看清、隐私安心、界面顺眼」这四件最重要的事上。
 
-| | |
+无账号、无云端、无广告、无多余权限。
+
+---
+
+## 2.0.0「谷谷歌歌」焕新亮点
+
+1. **零网络权限 · 纯净离线**
+   全面移除在线自然语言解析、AI 整理、AI 标签合并、API 设置与 `INTERNET` 权限。你的每一笔账目在物理上都不会离开本机。
+2. **全站奶油白 × 樱粉视觉重塑**
+   统一暖奶油画布（`#FBF6F4`）、纯白描边卡片、可可棕主色与克制樱粉点缀（含暖炭深色模式）；自绘 **26 枚 1.8dp 极简线性矢量分类图标 + 18 色柔和底色**；侧栏重构为分组白卡并展示真实应用图标。
+3. **单页实时统计**
+   告别需要补生成、容易过期的旧版离线快照报告，升级为无缓存的**实时统计页**：支持周 / 月切换、预算额度进度、近 6 期支出趋势、分类占比下钻与本期大额 Top 3。
+4. **更顺手的交互细节**
+   - **4×4 圆形数字键盘**：参考小米计算器布局，高亮竖胶囊保存键，软键盘弹出时自动切为底部保存按钮
+   - **月度预算智能推荐**：不再写死固定档位，直接依据近两个完整自然月的实际支出自动给出「偏省 / 近两月均 / 留余量」建议
+   - **单抽屉月历 + 吸附滚轮选时**：彻底替换生硬的原版日期时间弹窗，支持「昨天 / 此刻」快捷胶囊与丝滑滚轮
+   - **标签跟手拖拽排序**：改用全局 Y 坐标（`localToRoot`）计算目标槽位并锁定列表滚动，辅以触感反馈与边框浮起效果
+5. **精简收支分类体系**
+   支出 4 大根类（学习 / 生活 / 娱乐 / 社交）共 **19 个叶子标签** + 独立「收入」根类 **6 个叶子标签**，覆盖校园日常与兼职经营，避免重复与冗余。
+
+---
+
+## 核心功能
+
+| 模块 | 能力 |
 | --- | --- |
-| **极速记账** | 支出 / 收入 / 转账；键盘支持 `+` / `-` 两段运算；常用模板一键填入；系统键盘弹出时自动收起数字键盘 |
-| **自然语言** | 解析时间、金额、标签；可选备注猜分类 |
-| **预算** | 按周初余额分配本周额度；预记下周收支不改本周额度；非「生活费」收入可抵消支出 |
-| **账户** | 微信 / 支付宝 / 银行卡；交易笔数实时刷新；加载失败可重试 |
-| **标签** | 学习 / 社交 / 生活 / 娱乐 + 收入根；拖拽排序不覆盖改名；改名 / 删除会标脏相关报告 |
-| **管理** | 收支可按类型 / 未分类 / 自选日期筛选，顶部汇总当前筛选全量；每批 500 条加载更早记录 |
-| **报告** | 周报 / 月报、分类下钻、本地洞察；补记旧账后依赖期会标为待更新 |
-| **备份** | JSON 整库导出 / 导入；CSV 导出交易与转账；超过 14 天未备份会提示 |
-| **订阅** | 周期扣费记一笔；可自选标签与默认账户；同账期并发只落一笔 |
+| **极速记账** | 首页悬浮底栏直达；支出 / 收入 / 转账三合一顶栏切换；4×4 圆形键盘；常用模板一键填入 |
+| **预算与资金** | 月度预算支持近两月实际支出智能推荐；按周起点冻结本周额度，首页直显「本周还可花」与持有资金 |
+| **实时统计** | 本周 / 本月实时聚合，无过期缓存；近 6 期支出趋势、分类占比下钻至流水、本期大额 Top 3 |
+| **收支管理** | 按时间、自定义日期范围、账户、收支类型、未分类、多标签与备注关键词筛选，顶部汇总全量结果，支持全屏编辑 |
+| **分类标签** | 仅叶子标签可选，父类仅作分组；支持增删改名、删除影响面提示与同组拖拽排序 |
+| **账户与转账** | 微信 / 支付宝 / 银行卡等账户维护、期初余额汇总与交易数统计；账户间转账不计入收支与预算 |
+| **定期订阅** | 周期扣费自动推算并折算月均摊，支持暂停、自选分类（默认「软件订阅」）与账户、到期轻提醒与一键记账 |
+| **备份与导出** | SAF 导出 / 导入整库 JSON 备份；导出 CSV 流水与转账表格；超过 14 天未备份轻提醒 |
 
-## 隐私与数据
+---
 
-- 账本默认**只存在本机**；备份文件由你自己保管
-- 自然语言记账、备注猜分类、报告深读才需要联网，且需你在「API 设置」填写 Key
-- API Key 用 Android Keystore 加密后写入本机；备份 JSON **不含** API Key；导入不会改本机 API 配置
+## 隐私承诺
 
-## 界面
+- **零网络权限**：[`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) 仅声明 `VIBRATE`（保存成功轻震动）与 `POST_NOTIFICATIONS`（可选的周日复盘与订阅到期提醒），**不包含 `INTERNET` 权限**。
+- **完全本机存储**：账本数据存放在本机 Room 数据库与 DataStore 中，无登录、无遥测、无云同步。
+- **数据自主掌控**：随时通过系统文件选择器导出 JSON 完整备份或 CSV 表格，换机或重装可整库恢复。
 
-| 界面 | 用途 |
+---
+
+## 界面导览
+
+| 页面 | 说明 |
 | --- | --- |
-| 首页 | 预算、持有资金、最近记录（可点编辑） |
-| 记一笔 | 手动键盘 / 自然语言；支出 · 收入 · 转账 |
-| 收支管理 | 筛选、编辑、删除、「整理」未分类 |
-| 分析报告 | 周报 / 月报、分类下钻、本地洞察 |
-| 备份与恢复 | 导出 / 导入账本 JSON，导出 CSV |
-| 标签 / 账户 / 订阅 / API | 侧栏低频入口 |
+| **首页** | 顶部 `Yunayu`、纯白 Hero 主卡（本周还可花 + 可展开持有资金）、按天分组记录、悬浮胶囊底栏（`流水 / 统计 / 订阅 \| + 记一笔`） |
+| **记一笔 / 编辑** | 单层胶囊切换、右对齐大额区、分类色点 / 账户 / 备注 / 模板胶囊、4×4 圆形键盘 |
+| **统计** | 周 / 月切换、收支净结余与预算进度、近 6 期趋势、线性图标分类占比（可下钻）、大额 Top 3 |
+| **收支管理** | 收支 / 转账切换、搜索框与可折叠筛选卡片、全量汇总卡、按天分组纯白列表 |
+| **订阅开支** | 月均摊总览主卡、待记状态胶囊、一键记入到期项、带分类图标的订阅卡片 |
+| **账户 / 标签 / 备份** | 侧栏分组白卡直达，统一奶油白 × 樱粉卡片设计语言与真实应用图标 |
 
-## 技术栈
+---
 
-版本以 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 为准。
+## 技术栈与架构
 
-| | |
-| --- | --- |
-| Kotlin · Jetpack Compose · Material 3 | Hilt · Room · DataStore · WorkManager |
-| minSdk 26 · targetSdk 34 · JVM 17 | `:app` → `:ui` / `:data` → `:domain` |
+依赖版本统一由 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 管理。
 
-`:domain` 纯 Kotlin，金额统一用「分」（`Long`）。
+- **语言与界面**：Kotlin · Jetpack Compose · Material 3 · 自绘 Canvas 矢量分类图标
+- **架构与存储**：Clean Architecture + MVVM · Hilt · Room（schema v11）· DataStore · WorkManager
+- **模块划分**：`:app`（组装与启动）→ `:ui`（界面、主题、ViewModel）/ `:data`（Room、DataStore、备份与装配）→ `:domain`（纯 Kotlin 领域模型与用例）
+- **金额精度**：全链路统一以「分」（`Long`）存储与计算，杜绝浮点误差
+- **系统范围**：`minSdk 26` · `targetSdk 34` · `JVM 17`
+
+---
 
 ## 快速开始
 
-需要 **JDK 17** 与 **Android SDK 34**。
+环境要求：**JDK 17** 与 **Android SDK 34**。
 
 ```bash
 git clone https://github.com/EXPFAL/Yunayu-Bookkeeping.git
 cd Yunayu-Bookkeeping
-# 根目录 local.properties：sdk.dir=...
+# 在根目录创建 local.properties 并设置 sdk.dir=...
 
 ./gradlew.bat assembleDebug
-# APK：app/build/outputs/apk/debug/app-debug.apk
+# 输出：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-日常使用直接装 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest) 里的 debug 签名包即可（可覆盖更新）。
+日常使用推荐直接从 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest) 下载 debug 签名包（支持覆盖更新，保留本机数据）。
 
-可选：应用内「API 设置」填写 Base URL / 模型 / Key，启用自动记与 AI 深读。
-
-## 测试
+### 测试与检查
 
 ```bash
 ./gradlew.bat test ktlintCheck :app:assembleDebug :data:assembleDebugAndroidTest
-./gradlew.bat :data:connectedDebugAndroidTest   # 需设备或模拟器
+./gradlew.bat :data:connectedDebugAndroidTest   # 需连接设备或模拟器
 ```
 
-## 文档
+---
 
-- [`docs/PRD.md`](docs/PRD.md) — 产品需求
-- [`docs/SCAFFOLD.md`](docs/SCAFFOLD.md) — 工程决策（以靠后章节为准）
+## 边界与后续计划
 
-## 不做
+**明确不做**：多成员共享账本、商家 / 项目管理、人情礼簿、多币种汇率、云盘与 Web / 小程序——专注做好个人 Android 原生记账。
 
-多成员账本、商户/项目、人情礼簿、多币种、Web / 小程序——专注个人 Android 原生场景。
+**后续计划**：按需评估在记账键盘中回归轻量的 `+ / - / × / ÷` 计算求值能力（当前 2.0.0 保持纯数字极简布局）。
 
-## 状态
+---
 
-- 当前版本 **1.5.0**（`versionCode` 7）
-- 推送 `v*` tag 时 CI 发布 debug 签名 APK（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
-- Release 构建开启 R8；日常分发沿用可覆盖安装的 debug 钥匙
+## 文档与版本状态
+
+- [`docs/PRD.md`](docs/PRD.md) — 产品需求文档（对齐 2.0.0「谷谷歌歌」）
+- [`docs/SCAFFOLD.md`](docs/SCAFFOLD.md) — 工程演进与架构决策（以靠后章节为准）
+- **当前版本**：**2.0.0「谷谷歌歌」**（`versionCode 8`）
+- **发布流程**：推送 `v*` tag 后由 GitHub Actions CI 自动构建并发布 APK（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
+
+---
 
 ## 许可证
 

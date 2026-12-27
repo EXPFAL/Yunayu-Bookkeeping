@@ -9,17 +9,19 @@ import org.junit.jupiter.api.Test
 class ExpenseSeedTagsTest {
 
     @Test
-    fun `new life seed has stockpile dining-out and business stock`() {
+    fun `new life seed has 10 reorganized leaves`() {
         val life = ExpenseSeedTags.SEED_SUB_TAGS.getValue(ExpenseSeedTags.LIFE_ROOT_NAME)
         assertEquals(
             listOf(
-                "囤货三餐",
                 "外出就餐",
-                "饮品",
-                "交通",
-                "购物",
+                "囤货食材",
+                "饮品零食",
+                "日用个护",
+                "服饰鞋包",
+                "数码外设",
+                "交通出行",
                 "生活缴费",
-                "医疗",
+                "医疗健康",
                 "经营进货",
             ),
             life,
@@ -27,25 +29,29 @@ class ExpenseSeedTagsTest {
         assertFalse("餐饮" in life)
         assertFalse("洗衣" in life)
         assertFalse("水果" in life)
+        assertFalse("购物" in life)
     }
 
     @Test
     fun `ensure list is the three incremental life leaves`() {
         assertEquals(
-            listOf("囤货三餐", "外出就餐", "经营进货"),
+            listOf("囤货食材", "外出就餐", "经营进货"),
             ExpenseSeedTags.ENSURE_LIFE_CHILDREN,
         )
     }
 
     @Test
-    fun `other roots keep previous seed children`() {
+    fun `other roots match reorganized seed children`() {
         assertEquals(
-            listOf("课本教辅", "考证", "实习", "订阅"),
+            listOf("学习资料", "软件订阅", "考试认证", "学费住宿"),
             ExpenseSeedTags.SEED_SUB_TAGS.getValue(ExpenseSeedTags.STUDY_ROOT_NAME),
         )
-        assertEquals(listOf("聚餐"), ExpenseSeedTags.SEED_SUB_TAGS.getValue(ExpenseSeedTags.SOCIAL_ROOT_NAME))
         assertEquals(
-            listOf("游戏", "运动", "出游", "骑行"),
+            listOf("聚餐社交", "借还支出"),
+            ExpenseSeedTags.SEED_SUB_TAGS.getValue(ExpenseSeedTags.SOCIAL_ROOT_NAME),
+        )
+        assertEquals(
+            listOf("骑行工具", "游戏影音", "钓鱼户外"),
             ExpenseSeedTags.SEED_SUB_TAGS.getValue(ExpenseSeedTags.FUN_ROOT_NAME),
         )
         assertTrue(

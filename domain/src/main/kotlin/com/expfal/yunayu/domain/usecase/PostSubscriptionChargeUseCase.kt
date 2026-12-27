@@ -1,5 +1,6 @@
 package com.expfal.yunayu.domain.usecase
 
+import com.expfal.yunayu.domain.model.ExpenseSeedTags
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.repository.AccountRepository
@@ -21,7 +22,7 @@ sealed interface PostSubscriptionChargeResult {
  * 将一笔订阅扣费记入交易流水，并记录该期对应的扣费日 [Subscription.lastPostedDueAt]。
  *
  * 扣费日由起始日与计费周期推算。标签优先用订阅自选 [Subscription.tagId]，
- * 未选或标签已删除时回退到「学习」根下「订阅」子标签；账户优先用
+ * 未选或标签已删除时回退到「学习」根下「软件订阅」子标签（兼容旧名「订阅」）；账户优先用
  * [Subscription.defaultAccountId]，未选或账户已删除时使用调用方当场传入的账户。
  */
 class PostSubscriptionChargeUseCase(
@@ -68,18 +69,18 @@ class PostSubscriptionChargeUseCase(
     }
 
     private suspend fun resolveSubscriptionTagId(): Long? {
-        val studyRoot = tagRepository.getChildren(null).find { it.name == STUDY_ROOT_NAME } ?: return null
-        return tagRepository.getChildren(studyRoot.id).find { it.name == SUBSCRIPTION_TAG_NAME }?.id
+        val studyRoot = tagRepository.getChildren(null)
+            .find { it.name == ExpenseSeedTags.STUDY_ROOT_NAME } ?: return null
+        val children = tagRepository.getChildren(studyRoot.id)
+        return (
+            children.find { it.name == ExpenseSeedTags.TAG_SUBSCRIPTION }
+                ?: children.find { it.name == ExpenseSeedTags.TAG_SUBSCRIPTION_LEGACY }
+            )?.id
     }
 
     private fun buildNote(subscription: Subscription): String {
         val base = "订阅：${subscription.name}"
         val extra = subscription.note?.trim().orEmpty()
         return if (extra.isEmpty()) base else "$base（$extra）"
-    }
-
-    private companion object {
-        const val STUDY_ROOT_NAME = "学习"
-        const val SUBSCRIPTION_TAG_NAME = "订阅"
     }
 }

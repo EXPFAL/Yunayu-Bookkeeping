@@ -3,6 +3,7 @@ package com.expfal.yunayu.ui.screen.budget
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
+import com.expfal.yunayu.domain.usecase.RecentMonthExpense
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -139,6 +140,49 @@ class MonthlyBudgetViewModelTest {
             .toEpochMilli()
 
         assertEquals(expected, nextMidnightMillis(input))
+    }
+
+    @Test
+    fun `buildBudgetRecommendations returns empty for no spending history`() {
+        assertEquals(emptyList<BudgetRecommendation>(), buildBudgetRecommendations(emptyList()))
+        assertEquals(
+            emptyList<BudgetRecommendation>(),
+            buildBudgetRecommendations(listOf(RecentMonthExpense(11, 0L))),
+        )
+    }
+
+    @Test
+    fun `buildBudgetRecommendations rounds two-month average to 100 yuan steps`() {
+        val recs = buildBudgetRecommendations(
+            listOf(
+                RecentMonthExpense(month = 11, expenseCents = 180_000L),
+                RecentMonthExpense(month = 10, expenseCents = 220_000L),
+            ),
+        )
+        assertEquals(
+            listOf(
+                BudgetRecommendation("偏省", "1800", 180_000L),
+                BudgetRecommendation("近两月均", "2000", 200_000L),
+                BudgetRecommendation("留余量", "2200", 220_000L),
+            ),
+            recs,
+        )
+    }
+
+    @Test
+    fun `buildBudgetRecommendations rounds smaller spending to 50 yuan steps and deduplicates`() {
+        val small = buildBudgetRecommendations(listOf(RecentMonthExpense(month = 11, expenseCents = 60_000L)))
+        assertEquals(
+            listOf(
+                BudgetRecommendation("偏省", "550", 55_000L),
+                BudgetRecommendation("参考实际", "600", 60_000L),
+                BudgetRecommendation("留余量", "650", 65_000L),
+            ),
+            small,
+        )
+        val tiny = buildBudgetRecommendations(listOf(RecentMonthExpense(month = 11, expenseCents = 5_000L)))
+        assertEquals(1, tiny.size)
+        assertEquals("50", tiny.first().yuanText)
     }
 
     private fun snapshot(weeklyQuotaCents: Long = 0L) = MonthlyBudgetSnapshot(

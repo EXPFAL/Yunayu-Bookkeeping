@@ -1,10 +1,13 @@
 package com.expfal.yunayu.ui.component
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,9 +28,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.expfal.yunayu.domain.model.IncomeTags
 import com.expfal.yunayu.domain.model.Tag
 
 /**
@@ -65,9 +70,10 @@ fun TagTreeList(
 
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().heightIn(max = 420.dp)) {
         allTagsByRoot.entries.forEachIndexed { index, (root, children) ->
+            val isIncome = root.name == IncomeTags.INCOME_ROOT_NAME
             if (index > 0) {
                 item(key = "divider-${root.id}") {
-                    HorizontalDivider()
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
             item(key = "header-${root.id}") {
@@ -91,9 +97,11 @@ fun TagTreeList(
                 item(key = "self-${root.id}") {
                     TagRow(
                         tag = root,
+                        isIncome = isIncome,
                         selected = root.id in selectedIds,
                         onClick = { onToggleSelect(root.id) },
                         style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -101,10 +109,11 @@ fun TagTreeList(
                 items(children, key = { it.id }) { child ->
                     TagRow(
                         tag = child,
+                        isIncome = isIncome,
                         selected = child.id in selectedIds,
                         onClick = { onToggleSelect(child.id) },
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 32.dp),
+                        modifier = Modifier.padding(start = 28.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                     )
                 }
             }
@@ -131,13 +140,13 @@ private fun TagGroupHeader(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = hasChildren, onClick = onToggle)
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = root.name,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -151,26 +160,37 @@ private fun TagGroupHeader(
     }
 }
 
-/** 单个可点选标签行：选中态以主色文字 + Check 图标高亮。 */
+/** 单个可点选标签行：前置线性矢量徽章，选中态以樱粉淡底 + 主色文字 + Check 图标高亮。 */
 @Composable
 private fun TagRow(
     tag: Tag,
+    isIncome: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     style: TextStyle,
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    Color.Transparent
+                },
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .then(modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        CategoryBadge(tagName = tag.name, isIncome = isIncome, size = 28.dp)
+        Spacer(Modifier.width(12.dp))
         Text(
             text = tag.name,
             modifier = Modifier.weight(1f),
             style = style,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
         if (selected) {
