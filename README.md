@@ -5,8 +5,8 @@
 <h1 align="center">Yunayu · 云娅记账</h1>
 
 <p align="center">
-  <strong>2.0.0「谷谷歌歌」</strong> · 100% 离线 · 学生向 Android 原生记账<br />
-  奶油白 × 樱粉 · 零网络权限 · 3 秒记一笔，账本永远只留在你的手机里
+  <strong>2.1.0</strong> · 100% 离线 · 学生向 Android 原生记账<br />
+  奶油白 × 樱粉 · 零网络权限 · 桌面直达，账本永远只留在你的手机里
 </p>
 
 <p align="center">
@@ -64,14 +64,15 @@
 
 | 模块 | 能力 |
 | --- | --- |
-| **极速记账** | 首页悬浮底栏直达；支出 / 收入 / 转账三合一顶栏切换；4×4 圆形键盘；常用模板一键填入 |
-| **预算与资金** | 月度预算支持近两月实际支出智能推荐；按周起点冻结本周额度，首页直显「本周还可花」与持有资金 |
-| **实时统计** | 本周 / 本月实时聚合，无过期缓存；近 6 期支出趋势、分类占比下钻至流水、本期大额 Top 3 |
-| **收支管理** | 按时间、自定义日期范围、账户、收支类型、未分类、多标签与备注关键词筛选，顶部汇总全量结果，支持全屏编辑 |
+| **极速记账** | 首页悬浮底栏 / 桌面小组件 / 快捷方式 / 下拉磁贴直达；支出 / 收入 / 转账三合一顶栏切换；圆形键盘支持 `+ / - / × / ÷ / =` 轻计算；支持直接选时间；常用模板一键填入 |
+| **预算与资金** | 月度预算支持近两月实际支出智能推荐，并提示生效订阅月均固定开支；按周起点冻结本周额度，首页直显「本周还可花」与持有资金 |
+| **实时统计** | 周 / 月 / 年实时聚合（含全年 12 月趋势与大额 Top 5）；支持「支出分类 / 收入来源」与「细项 / 大类」切换并精准下钻至流水 |
+| **收支管理** | 按时间、自定义日期范围、账户、收支类型、未分类、多标签与备注关键词筛选，顶部汇总全量结果；支持批量多选改分类、改账户与删除 |
 | **分类标签** | 仅叶子标签可选，父类仅作分组；支持增删改名、删除影响面提示与同组拖拽排序 |
 | **账户与转账** | 微信 / 支付宝 / 银行卡等账户维护、期初余额汇总与交易数统计；账户间转账不计入收支与预算 |
-| **定期订阅** | 周期扣费自动推算并折算月均摊，支持暂停、自选分类（默认「软件订阅」）与账户、到期轻提醒与一键记账 |
-| **备份与导出** | SAF 导出 / 导入整库 JSON 备份；导出 CSV 流水与转账表格；超过 14 天未备份轻提醒 |
+| **桌面与快捷入口** | Jetpack Glance 桌面小组件直显「本周还可花 / 持有资金」与一键 `+ 记一笔`；长按图标 App Shortcuts（记一笔 / 看统计）；下拉控制中心快捷磁贴 |
+| **定期订阅** | 周期扣费自动推算并折算月均摊，统一月历抽屉选日期，支持暂停、自选分类（默认「软件订阅」）与账户、到期轻提醒与一键记账 |
+| **备份与导出** | SAF 导出 / 导入整库 JSON 备份（含常用模板与主题偏好）；支持每周自动本地备份（自选文件夹、滚动保留最近 5 份）；导出 CSV 流水与转账表格 |
 
 ---
 
@@ -121,14 +122,16 @@ cd Yunayu-Bookkeeping
 # 输出：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-日常使用推荐直接从 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest) 下载 debug 签名包（支持覆盖更新，保留本机数据）。
+日常使用推荐直接从 [Releases](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/latest) 下载正式 R8 签名版 `release.apk`（后续正式版支持直接覆盖更新）。若从早期 debug 签名包首次迁移至正式签名版，请先导出 JSON 备份 → 卸载旧包 → 安装新包 → 恢复备份。本地若在 `local.properties` 配置 `YUNAYU_RELEASE_*` 属性（或同名环境变量），执行 `./gradlew.bat assembleRelease` 即可产出已签名的 `app/build/outputs/apk/release/app-release.apk`。
 
 ### 测试与检查
 
 ```bash
-./gradlew.bat test ktlintCheck :app:assembleDebug :data:assembleDebugAndroidTest
+./gradlew.bat test ktlintCheck :app:assembleDebug :app:assembleRelease :data:assembleDebugAndroidTest
 ./gradlew.bat :data:connectedDebugAndroidTest   # 需连接设备或模拟器
 ```
+
+CI 每次推送与 PR 均执行单测、`ktlintCheck`、R8 Release 冒烟构建与测试包编译；发版 tag、每周定时及手动触发时会在 API 34 模拟器上实跑 `:data:connectedDebugAndroidTest`（含 Room v1 → v11 迁移回归）。
 
 ---
 
@@ -136,16 +139,14 @@ cd Yunayu-Bookkeeping
 
 **明确不做**：多成员共享账本、商家 / 项目管理、人情礼簿、多币种汇率、云盘与 Web / 小程序——专注做好个人 Android 原生记账。
 
-**后续计划**：按需评估在记账键盘中回归轻量的 `+ / - / × / ÷` 计算求值能力（当前 2.0.0 保持纯数字极简布局）。
-
 ---
 
 ## 文档与版本状态
 
-- [`docs/PRD.md`](docs/PRD.md) — 产品需求文档（对齐 2.0.0「谷谷歌歌」）
+- [`docs/PRD.md`](docs/PRD.md) — 产品需求文档（对齐 2.1.0）
 - [`docs/SCAFFOLD.md`](docs/SCAFFOLD.md) — 工程演进与架构决策（以靠后章节为准）
-- **当前版本**：**2.0.0「谷谷歌歌」**（`versionCode 8`）
-- **发布流程**：推送 `v*` tag 后由 GitHub Actions CI 自动构建并发布 APK（需 Secret `YUNAYU_DEBUG_KEYSTORE_B64`）
+- **当前版本**：**2.1.0**（`versionCode 9`）
+- **发布流程**：推送 `v*` tag 后由 GitHub Actions CI 自动构建并发布正式 R8 签名 APK（需 Secrets：`YUNAYU_RELEASE_KEYSTORE_B64`、`YUNAYU_RELEASE_KEYSTORE_PASSWORD`、`YUNAYU_RELEASE_KEY_ALIAS`、`YUNAYU_RELEASE_KEY_PASSWORD`）
 
 ---
 

@@ -313,11 +313,6 @@ class TagManageViewModelTest {
             deletedIds += tagId
             allTags.value = allTags.value.filterNot { it.id == tagId }
         }
-
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) {
-            mergeError?.let { throw it }
-            mergedCalls += keepTagId to dropTagId
-        }
     }
 
     private fun viewModel(repo: TagRepository) = TagManageViewModel(tagRepository = repo)

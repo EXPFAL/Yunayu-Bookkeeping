@@ -1,6 +1,8 @@
 package com.expfal.yunayu.ui.component
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,11 +26,14 @@ import com.expfal.yunayu.ui.util.formatTime
 /**
  * 公共交易行组件：左侧统一分类色点徽章，中间分类名 + 备注/账户，右侧粗体等宽金额与时刻。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TransactionRow(
     transaction: RecentTransaction,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     showDate: Boolean = true,
 ) {
@@ -39,13 +44,26 @@ fun TransactionRow(
         add(transaction.accountName ?: "未指定")
     }.joinToString(" · ")
 
+    val clickModifier = when {
+        onLongClick != null -> Modifier.combinedClickable(
+            onClick = onClick ?: {},
+            onLongClick = onLongClick,
+        )
+        onClick != null -> Modifier.clickable(onClick = onClick)
+        else -> Modifier
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(clickModifier)
             .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(10.dp))
+        }
         CategoryBadge(tagName = transaction.tagName, isIncome = isIncome, size = 34.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

@@ -1,6 +1,7 @@
 package com.expfal.yunayu.domain.backup
 
 import com.expfal.yunayu.domain.model.BackupAccount
+import com.expfal.yunayu.domain.model.BackupQuickAddTemplate
 import com.expfal.yunayu.domain.model.BackupReport
 import com.expfal.yunayu.domain.model.BackupSubscription
 import com.expfal.yunayu.domain.model.BackupTag
@@ -25,6 +26,29 @@ class LedgerBackupCodecTest {
         assertTrue(!json.contains("apiKey", ignoreCase = true))
         val decoded = LedgerBackupCodec.decode(json)
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun `roundtrips quick add templates and theme mode and tolerates older backups without them`() = runTest {
+        val original = sampleBackup().copy(
+            quickAddTemplates = listOf(
+                BackupQuickAddTemplate(1L, "早餐", 800L, "EXPENSE", 11L, 1L, "豆浆"),
+            ),
+            themeMode = "DARK",
+        )
+        val json = LedgerBackupCodec.encode(original)
+        assertEquals(original, LedgerBackupCodec.decode(json))
+
+        val legacyJson = json
+            .replace(""","quickAddTemplates":[{"id":1,"name":"早餐","amountCents":800,"type":"EXPENSE","tagId":11,"accountId":1,"note":"豆浆"}]""", "")
+            .replace(""","themeMode":"DARK"""", "")
+        val repo = FakeBackupRepository()
+        ImportBackupUseCase(repo)(legacyJson)
+        assertEquals(emptyList<BackupQuickAddTemplate>(), repo.restored?.quickAddTemplates)
+        assertEquals(null, repo.restored?.themeMode)
+
+        val badTheme = json.replace("DARK", "INVALID_THEME")
+        assertTrue(runCatching { ImportBackupUseCase(repo)(badTheme) }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test

@@ -68,6 +68,31 @@ class ReportViewModelTest {
         assertEquals("本周", vm.uiState.value.stats?.label)
     }
 
+    @Test
+    fun `switches to annual, drills into month, toggles direction and root grouping`() = runTest {
+        val vm = ReportViewModel(
+            loadPeriodStatsUseCase = LoadPeriodStatsUseCase(FakeTxRepo()),
+            monthlyBudgetEngine = FakeBudgetEngine(),
+        )
+        vm.ensureStarted()
+        runCurrent()
+
+        vm.selectPeriodType(ReportPeriodType.ANNUAL)
+        runCurrent()
+        assertEquals(ReportPeriodType.ANNUAL, vm.uiState.value.periodType)
+        assertEquals(12, vm.uiState.value.stats?.trend?.size)
+
+        vm.selectCategoryDirection(TransactionType.INCOME)
+        vm.setGroupByRoot(true)
+        assertEquals(TransactionType.INCOME, vm.uiState.value.categoryDirection)
+        assertEquals(true, vm.uiState.value.groupByRoot)
+
+        vm.openMonth(LocalDate.of(2026, 3, 15))
+        runCurrent()
+        assertEquals(ReportPeriodType.MONTHLY, vm.uiState.value.periodType)
+        assertEquals(LocalDate.of(2026, 3, 1), vm.uiState.value.stats?.anchorDate)
+    }
+
     private class FakeBudgetEngine : MonthlyBudgetEngine {
         override fun observeSnapshot(today: LocalDate): Flow<MonthlyBudgetSnapshot> =
             flowOf(MonthlyBudgetSnapshot(100_000L, 20_000L, 80_000L, 10, 25_000L, 5_000L, 20_000L, 0L))

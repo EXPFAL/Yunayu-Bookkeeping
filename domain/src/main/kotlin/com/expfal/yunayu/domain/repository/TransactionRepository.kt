@@ -96,6 +96,15 @@ interface TransactionRepository {
         endExclusiveMs: Long,
     ): List<CategoryExpense>
 
+    /**
+     * 单次查询时间窗内的收入按分类聚合（含未分类，`tagName = null`），
+     * 按收入金额降序返回；默认返回空列表以兼容精简测试 fake。
+     */
+    suspend fun getIncomeByCategory(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<CategoryExpense> = emptyList()
+
     /** 时间窗内未分类交易笔数（tag_id IS NULL）。 */
     suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int
 
@@ -156,6 +165,21 @@ interface TransactionRepository {
      * 空映射为无操作，不做 DAO 调用。
      */
     suspend fun assignTags(assignments: Map<Long, List<Long>>)
+
+    /**
+     * 批量修改一组交易的分类标签（传 `null` 表示设为未分类）。
+     */
+    suspend fun updateTagForIds(transactionIds: List<Long>, tagId: Long?) = Unit
+
+    /**
+     * 批量修改一组交易的账户（传 `null` 表示未指定账户）。
+     */
+    suspend fun updateAccountForIds(transactionIds: List<Long>, accountId: Long?) = Unit
+
+    /**
+     * 批量删除一组交易（按主键）。
+     */
+    suspend fun deleteByIds(transactionIds: List<Long>) = Unit
 
     /**
      * 一次性获取挂在一组标签下的交易的 `occurredAt` 列表（供标签合并前的报告标脏）。

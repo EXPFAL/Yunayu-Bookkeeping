@@ -12,10 +12,7 @@ import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.Transfer
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.repository.AccountRepository
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
@@ -490,10 +487,47 @@ class TransactionManageViewModelTest {
     }
 
     @Test
+    fun `batch selection supports assign tag, assign account, delete and window filter passes type`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        txRepo.filteredFlow.value = listOf(recent(1L), recent(2L))
+        val vm = viewModel(txRepo)
+        settle()
+
+        vm.applyWindowFilter(10L, 20L, emptySet(), typeFilter = TransactionType.INCOME, uncategorizedOnly = true)
+        runCurrent()
+        assertEquals(TransactionType.INCOME, txRepo.observeFilteredCalls.last().type)
+        assertTrue(txRepo.observeFilteredCalls.last().uncategorizedOnly)
+
+        vm.enterSelectionMode(1L)
+        assertTrue(vm.uiState.value.selectionMode)
+        assertEquals(setOf(1L), vm.uiState.value.selectedTransactionIds)
+
+        vm.toggleSelectAllVisible()
+        assertEquals(setOf(1L, 2L), vm.uiState.value.selectedTransactionIds)
+
+        vm.batchAssignTag(99L)
+        runCurrent()
+        assertEquals(listOf(listOf(1L, 2L) to 99L), txRepo.batchTagUpdates)
+        assertFalse(vm.uiState.value.selectionMode)
+
+        vm.enterSelectionMode(1L)
+        vm.batchAssignAccount(5L)
+        runCurrent()
+        assertEquals(listOf(listOf(1L) to 5L), txRepo.batchAccountUpdates)
+
+        vm.enterSelectionMode(2L)
+        vm.requestBatchDelete()
+        assertTrue(vm.uiState.value.pendingBatchDelete)
+        vm.confirmBatchDelete()
+        runCurrent()
+        assertEquals(listOf(listOf(2L)), txRepo.batchDeletedIds)
+        assertFalse(vm.uiState.value.selectionMode)
+    }
+
+    @Test
     fun `confirmDelete success emits Deleted and clears pending`() = runTest {
         val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository()
-        val vm = viewModel(txRepo, reportRepo = reportRepo)
+        val vm = viewModel(txRepo)
         settle()
 
         val events = mutableListOf<TransactionManageEvent>()
@@ -509,7 +543,6 @@ class TransactionManageViewModelTest {
         runCurrent()
 
         assertEquals(listOf(7L), txRepo.deletedIds)
-        assertEquals(listOf(123_456L), reportRepo.invalidated)
         assertNull(vm.uiState.value.pendingDelete)
         assertFalse(vm.uiState.value.busy)
         assertEquals(listOf(TransactionManageEvent.Deleted), events)
@@ -706,14 +739,13 @@ class TransactionManageViewModelTest {
     private fun viewModel(
         txRepo: TransactionRepository,
         tagRepo: TagRepository = FakeTagRepository(),
-        reportRepo: ReportRepository = FakeReportRepository(),
         accountRepo: AccountRepository = FakeAccountRepository(),
         transferRepo: TransferRepository = FakeTransferRepository(),
     ) = TransactionManageViewModel(
         transactionRepository = txRepo,
         accountRepository = accountRepo,
         tagRepository = tagRepo,
-        deleteTransactionUseCase = DeleteTransactionUseCase(txRepo, reportRepo),
+        deleteTransactionUseCase = DeleteTransactionUseCase(txRepo),
         deleteTransferUseCase = DeleteTransferUseCase(transferRepo),
         transferRepository = transferRepo,
     )
@@ -754,6 +786,9 @@ class TransactionManageViewModelTest {
         val deletedIds = mutableListOf<Long>()
         var deleteError: Throwable? = null
         var deleteGate: CompletableDeferred<Unit>? = null
+        val batchTagUpdates = mutableListOf<Pair<List<Long>, Long?>>()
+        val batchAccountUpdates = mutableListOf<Pair<List<Long>, Long?>>()
+        val batchDeletedIds = mutableListOf<List<Long>>()
 
         override suspend fun add(transaction: Transaction): Long = 0L
 
@@ -824,6 +859,18 @@ class TransactionManageViewModelTest {
         override suspend fun getUncategorized(): List<RecentTransaction> = emptyList()
 
         override suspend fun assignTags(assignments: Map<Long, List<Long>>) = Unit
+
+        override suspend fun updateTagForIds(transactionIds: List<Long>, tagId: Long?) {
+            batchTagUpdates += transactionIds to tagId
+        }
+
+        override suspend fun updateAccountForIds(transactionIds: List<Long>, accountId: Long?) {
+            batchAccountUpdates += transactionIds to accountId
+        }
+
+        override suspend fun deleteByIds(transactionIds: List<Long>) {
+            batchDeletedIds += transactionIds
+        }
 
         override suspend fun getOccurredAtsByTagIds(tagIds: List<Long>): List<Long> = emptyList()
 
@@ -897,24 +944,6 @@ class TransactionManageViewModelTest {
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = TagDeleteImpact(0, 0, emptyList())
 
         override suspend fun deleteTag(tagId: Long) = Unit
-
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
-    }
-
-    /** [ReportRepository] 手写 fake：记录标脏调用，供删除用例断言窗口覆盖。 */
-    private class FakeReportRepository : ReportRepository {
-
-        val invalidated = mutableListOf<Long>()
-
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidated += epochMillis
-        }
     }
 
     /** [TransferRepository] 手写 fake：以 MutableStateFlow 驱动观察，记录删除调用并可注入异常。 */

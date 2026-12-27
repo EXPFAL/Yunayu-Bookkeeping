@@ -20,15 +20,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-private val KEY_HEIGHT = 58.dp
-private val KEY_GAP = 10.dp
+private val KEY_HEIGHT = 54.dp
+private val OPERATOR_KEY_HEIGHT = 38.dp
+private val KEY_GAP = 8.dp
 
 /**
  * 参考小米计算器的圆形数字键盘。
  *
- * - 当传入 [onSave]（记一笔主流程）时，采用 4×4 圆形布局：左侧 3 列为 `7-9 / 4-6 / 1-3 / 宽0·.`，
- *   右侧第 4 列为 `⌫`、`C` 与跨两行的高亮竖胶囊「保存」键。
- * - 当 [onSave] 为 null（编辑页自带取消/保存操作栏）时，采用简洁 3×4 圆形布局。
+ * - 当传入 [onSave]（记一笔 / 编辑主流程）时，采用 4×4 圆形布局：左侧 3 列为 `7-9 / 4-6 / 1-3 / 宽0·.`，
+ *   右侧第 4 列为 `⌫`、`C` 与跨两行的高亮竖胶囊「保存」键；传入 [onOperator] 时在顶部追加轻量 `+ - × ÷ =` 胶囊条。
+ * - 当 [onSave] 为 null 时，采用简洁 3×4 圆形布局。
  */
 @Composable
 fun NumberPad(
@@ -36,6 +37,8 @@ fun NumberPad(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onClear: (() -> Unit)? = null,
+    onOperator: ((Char) -> Unit)? = null,
+    onEvaluate: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
     saveEnabled: Boolean = false,
     saving: Boolean = false,
@@ -45,6 +48,8 @@ fun NumberPad(
             onDigit = onDigit,
             onDelete = onDelete,
             onClear = onClear ?: {},
+            onOperator = onOperator,
+            onEvaluate = onEvaluate,
             onSave = onSave,
             saveEnabled = saveEnabled,
             saving = saving,
@@ -64,6 +69,8 @@ private fun FourColumnCircularPad(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
+    onOperator: ((Char) -> Unit)?,
+    onEvaluate: (() -> Unit)?,
     onSave: () -> Unit,
     saveEnabled: Boolean,
     saving: Boolean,
@@ -73,6 +80,25 @@ private fun FourColumnCircularPad(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(KEY_GAP),
     ) {
+        if (onOperator != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KEY_GAP),
+            ) {
+                listOf('+', '-', '×', '÷').forEach { op ->
+                    OperatorPillKey(
+                        text = op.toString(),
+                        onClick = { onOperator(op) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OperatorPillKey(
+                    text = "=",
+                    onClick = { onEvaluate?.invoke() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(KEY_GAP)) {
             CircularKey("7", { onDigit('7') }, Modifier.weight(1f))
             CircularKey("8", { onDigit('8') }, Modifier.weight(1f))
@@ -129,6 +155,29 @@ private fun FourColumnCircularPad(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OperatorPillKey(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(OPERATOR_KEY_HEIGHT),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.primary,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

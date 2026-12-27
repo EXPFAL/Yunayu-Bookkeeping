@@ -238,7 +238,5 @@ class GetRecentCategoriesUseCaseTest {
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = TagDeleteImpact(0, 0, emptyList())
 
         override suspend fun deleteTag(tagId: Long) = Unit
-
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
     }
 }

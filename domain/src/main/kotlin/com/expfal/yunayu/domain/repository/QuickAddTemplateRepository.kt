@@ -11,4 +11,7 @@ interface QuickAddTemplateRepository {
     suspend fun upsert(template: QuickAddTemplate): Long
 
     suspend fun delete(id: Long)
+
+    /** 整表替换常用记账模板（备份恢复 / 回滚使用）。 */
+    suspend fun replaceAll(templates: List<QuickAddTemplate>) = Unit
 }

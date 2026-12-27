@@ -16,14 +16,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +88,8 @@ fun TransactionManageScreen(
     initialStartMs: Long? = null,
     initialEndMs: Long? = null,
     initialTagIds: Set<Long> = emptySet(),
+    initialTypeFilter: TransactionType? = null,
+    initialUncategorizedOnly: Boolean = false,
     initialEditTransactionId: Long? = null,
     viewModel: TransactionManageViewModel = viewModel(),
 ) {
@@ -94,11 +101,11 @@ fun TransactionManageScreen(
     var editingTransferId by remember { mutableStateOf<Long?>(null) }
     val exitToCallerOnEditClose = remember { initialEditTransactionId != null }
 
-    LaunchedEffect(initialStartMs, initialEndMs, initialTagIds) {
+    LaunchedEffect(initialStartMs, initialEndMs, initialTagIds, initialTypeFilter, initialUncategorizedOnly) {
         val start = initialStartMs
         val end = initialEndMs
         if (start != null && end != null) {
-            viewModel.applyWindowFilter(start, end, initialTagIds)
+            viewModel.applyWindowFilter(start, end, initialTagIds, initialTypeFilter, initialUncategorizedOnly)
         }
     }
 
@@ -168,40 +175,81 @@ private fun TransactionManageContent(
     onEditTransaction: (Long) -> Unit,
     onEditTransfer: (Long) -> Unit,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (uiState.selectionMode) viewModel.exitSelectionMode() else onBack()
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 TransactionManageEvent.Deleted -> snackbarHostState.showSnackbar("已删除")
-                TransactionManageEvent.Failed -> snackbarHostState.showSnackbar("删除失败，请重试")
+                is TransactionManageEvent.BatchUpdated -> snackbarHostState.showSnackbar(event.message)
+                TransactionManageEvent.Failed -> snackbarHostState.showSnackbar("操作失败，请重试")
             }
         }
     }
 
     var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    var showBatchTagSheet by remember { mutableStateOf(false) }
+    var showBatchAccountSheet by remember { mutableStateOf(false) }
+    val visibleAllSelected = uiState.transactions.isNotEmpty() &&
+        uiState.transactions.all { it.id in uiState.selectedTransactionIds }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = { Text("收支管理", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    ManageTabPill(
-                        selected = uiState.tab,
-                        onSelect = viewModel::selectTab,
-                        modifier = Modifier.padding(end = 16.dp),
-                    )
-                },
-            )
+            if (uiState.selectionMode) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    title = {
+                        Text(
+                            text = "已选 ${uiState.selectedTransactionIds.size} 笔",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = viewModel::exitSelectionMode) {
+                            Icon(Icons.Default.Close, contentDescription = "取消多选")
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = viewModel::toggleSelectAllVisible) {
+                            Text(if (visibleAllSelected) "取消全选" else "全选")
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    title = { Text("收支管理", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        ManageTabPill(
+                            selected = uiState.tab,
+                            onSelect = viewModel::selectTab,
+                            modifier = Modifier.padding(end = 16.dp),
+                        )
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (uiState.selectionMode) {
+                BatchActionBar(
+                    enabled = uiState.selectedTransactionIds.isNotEmpty() && !uiState.busy,
+                    onAssignTag = { showBatchTagSheet = true },
+                    onAssignAccount = { showBatchAccountSheet = true },
+                    onDelete = viewModel::requestBatchDelete,
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
@@ -212,13 +260,15 @@ private fun TransactionManageContent(
                 .padding(horizontal = 20.dp),
         ) {
             if (uiState.tab == ManageTab.TRANSACTIONS) {
-                SearchAndFilterBar(
-                    keyword = uiState.keyword,
-                    expanded = filtersExpanded,
-                    hasExtraFilter = hasSecondaryFilter(uiState),
-                    onKeywordChange = viewModel::onKeywordChange,
-                    onToggleExpanded = { filtersExpanded = !filtersExpanded },
-                )
+                if (!uiState.selectionMode) {
+                    SearchAndFilterBar(
+                        keyword = uiState.keyword,
+                        expanded = filtersExpanded,
+                        hasExtraFilter = hasSecondaryFilter(uiState),
+                        onKeywordChange = viewModel::onKeywordChange,
+                        onToggleExpanded = { filtersExpanded = !filtersExpanded },
+                    )
+                }
             } else {
                 TimeFilterRow(
                     timeRange = uiState.timeRange,
@@ -228,26 +278,39 @@ private fun TransactionManageContent(
             }
 
             if (uiState.tab == ManageTab.TRANSACTIONS) {
-                AnimatedVisibility(visible = filtersExpanded) {
-                    CollapsibleFilterCard(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onOpenTagSheet = onOpenTagSheet,
-                        onOpenDateRange = onOpenDateRange,
+                if (!uiState.selectionMode) {
+                    AnimatedVisibility(visible = filtersExpanded) {
+                        CollapsibleFilterCard(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenTagSheet = onOpenTagSheet,
+                            onOpenDateRange = onOpenDateRange,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SummaryCard(
+                        totals = uiState.filterTotals,
+                        timeLabel = uiState.timeRange.label(),
+                        showBatchEntry = uiState.transactions.isNotEmpty(),
+                        onEnterBatch = { viewModel.enterSelectionMode() },
                     )
+                    Spacer(Modifier.height(12.dp))
+                } else {
+                    Spacer(Modifier.height(4.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                SummaryCard(totals = uiState.filterTotals, timeLabel = uiState.timeRange.label())
-                Spacer(Modifier.height(12.dp))
-                val loadMore = if (uiState.hasMore) viewModel::loadMore else null
+                val loadMore = if (uiState.hasMore && !uiState.selectionMode) viewModel::loadMore else null
                 when {
                     uiState.loading -> LoadingState()
                     uiState.transactions.isEmpty() -> EmptyState(hasActiveFilter = hasActiveFilter(uiState))
                     else -> GroupedTransactionList(
                         transactions = uiState.transactions,
+                        selectionMode = uiState.selectionMode,
+                        selectedIds = uiState.selectedTransactionIds,
                         onLoadMore = loadMore,
                         onDeleteRequest = viewModel::requestDelete,
                         onEditRequest = { onEditTransaction(it.id) },
+                        onToggleSelect = { viewModel.toggleTransactionSelection(it.id) },
+                        onLongPress = { viewModel.enterSelectionMode(it.id) },
                     )
                 }
             } else {
@@ -273,6 +336,44 @@ private fun TransactionManageContent(
         showTagSheet = showTagSheet,
         onDismissTagSheet = onDismissTagSheet,
     )
+
+    if (showBatchTagSheet) {
+        BatchTagSheet(
+            allTagsByRoot = uiState.allTagsByRoot,
+            onSelect = { tagId ->
+                showBatchTagSheet = false
+                viewModel.batchAssignTag(tagId)
+            },
+            onDismiss = { showBatchTagSheet = false },
+        )
+    }
+
+    if (showBatchAccountSheet) {
+        BatchAccountSheet(
+            accounts = uiState.accounts,
+            onSelect = { accountId ->
+                showBatchAccountSheet = false
+                viewModel.batchAssignAccount(accountId)
+            },
+            onDismiss = { showBatchAccountSheet = false },
+        )
+    }
+
+    if (uiState.pendingBatchDelete) {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelBatchDelete,
+            title = { Text("确认批量删除") },
+            text = { Text("将删除选中的 ${uiState.selectedTransactionIds.size} 笔记录，删除后无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmBatchDelete) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelBatchDelete) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -432,7 +533,12 @@ private fun CollapsibleFilterCard(
 }
 
 @Composable
-private fun SummaryCard(totals: WindowTotals, timeLabel: String) {
+private fun SummaryCard(
+    totals: WindowTotals,
+    timeLabel: String,
+    showBatchEntry: Boolean,
+    onEnterBatch: () -> Unit,
+) {
     val net = totals.incomeCents - totals.expenseCents
     val netSign = if (net >= 0L) "+" else "-"
     val netAbs = if (net >= 0L) net else -net
@@ -442,13 +548,37 @@ private fun SummaryCard(totals: WindowTotals, timeLabel: String) {
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            SummaryCell("$timeLabel 收入", "¥ ${formatCents(totals.incomeCents)}", MaterialTheme.colorScheme.tertiary)
-            SummaryCell("支出", "¥ ${formatCents(totals.expenseCents)}", MaterialTheme.colorScheme.onSurface)
-            SummaryCell("结余", "$netSign¥ ${formatCents(netAbs)}", MaterialTheme.colorScheme.primary)
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SummaryCell("$timeLabel 收入", "¥ ${formatCents(totals.incomeCents)}", MaterialTheme.colorScheme.tertiary)
+                SummaryCell("支出", "¥ ${formatCents(totals.expenseCents)}", MaterialTheme.colorScheme.onSurface)
+                SummaryCell("结余", "$netSign¥ ${formatCents(netAbs)}", MaterialTheme.colorScheme.primary)
+            }
+            if (showBatchEntry) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Surface(
+                        onClick = onEnterBatch,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = "批量整理",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -522,9 +652,13 @@ private fun AccountFilterRow(
 @Composable
 private fun GroupedTransactionList(
     transactions: List<RecentTransaction>,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
     onLoadMore: (() -> Unit)?,
     onDeleteRequest: (RecentTransaction) -> Unit,
     onEditRequest: (RecentTransaction) -> Unit,
+    onToggleSelect: (RecentTransaction) -> Unit,
+    onLongPress: (RecentTransaction) -> Unit,
 ) {
     val groups = remember(transactions) { groupTransactionsByDay(transactions) }
     LazyColumn(
@@ -560,17 +694,28 @@ private fun GroupedTransactionList(
                         )
                     }
                     group.items.forEachIndexed { index, tx ->
+                        val selected = tx.id in selectedIds
                         TransactionRow(
                             transaction = tx,
-                            onClick = { onEditRequest(tx) },
+                            onClick = { if (selectionMode) onToggleSelect(tx) else onEditRequest(tx) },
+                            onLongClick = { if (!selectionMode) onLongPress(tx) },
                             showDate = false,
-                            trailing = {
-                                IconButton(onClick = { onDeleteRequest(tx) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "删除",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                            leading = if (selectionMode) {
+                                { SelectionCheckCircle(selected = selected) }
+                            } else {
+                                null
+                            },
+                            trailing = if (selectionMode) {
+                                null
+                            } else {
+                                {
+                                    IconButton(onClick = { onDeleteRequest(tx) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "删除",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             },
                         )
@@ -733,6 +878,201 @@ private fun TagFilterSheet(
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 TextButton(onClick = onDone) { Text("完成") }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SelectionCheckCircle(selected: Boolean) {
+    Surface(
+        modifier = Modifier.size(22.dp),
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.secondary else Color.Transparent,
+        border = if (selected) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        if (selected) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchActionBar(
+    enabled: Boolean,
+    onAssignTag: () -> Unit,
+    onAssignAccount: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                onClick = onAssignTag,
+                enabled = enabled,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "改分类",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                    )
+                }
+            }
+            Surface(
+                onClick = onAssignAccount,
+                enabled = enabled,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "改账户",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                    )
+                }
+            }
+            Surface(
+                onClick = onDelete,
+                enabled = enabled,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "删除",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BatchTagSheet(
+    allTagsByRoot: Map<Tag, List<Tag>>,
+    onSelect: (Long?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        containerColor = MaterialTheme.colorScheme.surface,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("批量修改分类", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { onSelect(null) }) { Text("设为未分类") }
+            }
+            Spacer(Modifier.height(6.dp))
+            TagTreeList(
+                allTagsByRoot = allTagsByRoot,
+                selectedIds = emptySet(),
+                onToggleSelect = { id -> onSelect(id) },
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BatchAccountSheet(
+    accounts: List<Account>,
+    onSelect: (Long?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        containerColor = MaterialTheme.colorScheme.surface,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("批量修改账户", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                onClick = { onSelect(null) },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "未指定账户",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+            accounts.forEach { account ->
+                Surface(
+                    onClick = { onSelect(account.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = account.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
         }

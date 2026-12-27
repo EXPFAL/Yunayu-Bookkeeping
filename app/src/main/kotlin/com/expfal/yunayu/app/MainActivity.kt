@@ -13,7 +13,11 @@ import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.expfal.yunayu.app.notify.LocalNotifications
+import com.expfal.yunayu.app.widget.YunayuWidgetUpdater
 import com.expfal.yunayu.domain.model.ThemeMode
+import com.expfal.yunayu.ui.screen.home.ACTION_QUICK_ADD
+import com.expfal.yunayu.ui.screen.home.ACTION_WEEKLY_REPORT
+import com.expfal.yunayu.ui.screen.home.EXTRA_OPEN_QUICK_ADD
 import com.expfal.yunayu.ui.screen.home.EXTRA_OPEN_SUBSCRIPTION_MANAGE
 import com.expfal.yunayu.ui.screen.home.EXTRA_OPEN_WEEKLY_REPORT
 import com.expfal.yunayu.ui.screen.home.HomeScreen
@@ -27,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
     private var openWeeklyReport by mutableStateOf(false)
     private var openSubscriptionManage by mutableStateOf(false)
+    private var openQuickAdd by mutableStateOf(false)
     private val themeViewModel: ThemeViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,6 +39,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         openWeeklyReport = intent.consumeOpenWeeklyReport()
         openSubscriptionManage = intent.consumeOpenSubscriptionManage()
+        openQuickAdd = intent.consumeOpenQuickAdd()
         enableEdgeToEdge()
         LocalNotifications.requestIfNeeded(this)
         setContent {
@@ -49,9 +55,16 @@ class MainActivity : ComponentActivity() {
                     onOpenWeeklyReportConsumed = { openWeeklyReport = false },
                     openSubscriptionManage = openSubscriptionManage,
                     onOpenSubscriptionManageConsumed = { openSubscriptionManage = false },
+                    openQuickAdd = openQuickAdd,
+                    onOpenQuickAddConsumed = { openQuickAdd = false },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        YunayuWidgetUpdater.requestUpdate(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -63,17 +76,34 @@ class MainActivity : ComponentActivity() {
         if (intent.consumeOpenSubscriptionManage()) {
             openSubscriptionManage = true
         }
+        if (intent.consumeOpenQuickAdd()) {
+            openQuickAdd = true
+        }
     }
 
     private fun Intent?.consumeOpenWeeklyReport(): Boolean {
-        if (this == null || !getBooleanExtra(EXTRA_OPEN_WEEKLY_REPORT, false)) return false
+        if (this == null) return false
+        val byAction = action == ACTION_WEEKLY_REPORT
+        val byExtra = getBooleanExtra(EXTRA_OPEN_WEEKLY_REPORT, false)
+        if (!byAction && !byExtra) return false
         removeExtra(EXTRA_OPEN_WEEKLY_REPORT)
+        if (byAction) action = Intent.ACTION_MAIN
         return true
     }
 
     private fun Intent?.consumeOpenSubscriptionManage(): Boolean {
         if (this == null || !getBooleanExtra(EXTRA_OPEN_SUBSCRIPTION_MANAGE, false)) return false
         removeExtra(EXTRA_OPEN_SUBSCRIPTION_MANAGE)
+        return true
+    }
+
+    private fun Intent?.consumeOpenQuickAdd(): Boolean {
+        if (this == null) return false
+        val byAction = action == ACTION_QUICK_ADD
+        val byExtra = getBooleanExtra(EXTRA_OPEN_QUICK_ADD, false)
+        if (!byAction && !byExtra) return false
+        removeExtra(EXTRA_OPEN_QUICK_ADD)
+        if (byAction) action = Intent.ACTION_MAIN
         return true
     }
 }

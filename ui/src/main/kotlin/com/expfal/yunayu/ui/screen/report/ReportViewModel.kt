@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.stats.LoadPeriodStatsUseCase
 import com.expfal.yunayu.domain.stats.PeriodStats
@@ -28,10 +29,12 @@ data class ReportUiState(
     val loading: Boolean = true,
     val stats: PeriodStats? = null,
     val budgetSnapshot: MonthlyBudgetSnapshot? = null,
+    val categoryDirection: TransactionType = TransactionType.EXPENSE,
+    val groupByRoot: Boolean = false,
 )
 
 /**
- * 单页实时「统计」ViewModel：按周/月即时查询 SQLite，无离线落库、无标脏刷新。
+ * 单页实时「统计」ViewModel：按周/月/年即时查询 SQLite，无离线落库、无标脏刷新。
  */
 @HiltViewModel
 class ReportViewModel @Inject constructor(
@@ -60,10 +63,29 @@ class ReportViewModel @Inject constructor(
     }
 
     fun selectPeriodType(type: ReportPeriodType) {
-        if (type != ReportPeriodType.WEEKLY && type != ReportPeriodType.MONTHLY) return
         if (_uiState.value.periodType == type && _uiState.value.stats != null) return
         _uiState.update { it.copy(periodType = type, anchorDate = LocalDate.now()) }
         reload()
+    }
+
+    fun openMonth(monthAnchor: LocalDate) {
+        _uiState.update {
+            it.copy(
+                periodType = ReportPeriodType.MONTHLY,
+                anchorDate = monthAnchor.withDayOfMonth(1),
+            )
+        }
+        reload()
+    }
+
+    fun selectCategoryDirection(type: TransactionType) {
+        if (_uiState.value.categoryDirection == type) return
+        _uiState.update { it.copy(categoryDirection = type) }
+    }
+
+    fun setGroupByRoot(enabled: Boolean) {
+        if (_uiState.value.groupByRoot == enabled) return
+        _uiState.update { it.copy(groupByRoot = enabled) }
     }
 
     fun stepPeriod(delta: Int) {
@@ -72,12 +94,12 @@ class ReportViewModel @Inject constructor(
         val candidate = when (state.periodType) {
             ReportPeriodType.WEEKLY -> state.anchorDate.with(DayOfWeek.MONDAY).plusWeeks(delta.toLong())
             ReportPeriodType.MONTHLY -> state.anchorDate.withDayOfMonth(1).plusMonths(delta.toLong())
-            ReportPeriodType.ANNUAL -> return
+            ReportPeriodType.ANNUAL -> state.anchorDate.withDayOfYear(1).plusYears(delta.toLong())
         }
         val maxAnchor = when (state.periodType) {
             ReportPeriodType.WEEKLY -> today.with(DayOfWeek.MONDAY)
             ReportPeriodType.MONTHLY -> today.withDayOfMonth(1)
-            ReportPeriodType.ANNUAL -> return
+            ReportPeriodType.ANNUAL -> today.withDayOfYear(1)
         }
         val clamped = if (candidate.isAfter(maxAnchor)) maxAnchor else candidate
         if (clamped == state.anchorDate) return

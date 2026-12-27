@@ -1,6 +1,8 @@
 package com.expfal.yunayu.ui.screen.backup
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.domain.model.AutoBackupConfig
 import com.expfal.yunayu.ui.util.formatDate
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -82,6 +86,19 @@ fun BackupScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         pendingImport = uri
+    }
+
+    val openTree = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { resolver.takePersistableUriPermission(uri, flags) }
+            val folderLabel = runCatching {
+                DocumentsContract.getTreeDocumentId(uri).substringAfter(':', uri.lastPathSegment ?: "已选文件夹")
+            }.getOrDefault(uri.lastPathSegment ?: "已选文件夹")
+            viewModel.onAutoBackupDirectorySelected(uri.toString(), folderLabel.ifBlank { "已选文件夹" })
+        }
     }
 
     pendingImport?.let { uri ->
@@ -141,6 +158,14 @@ fun BackupScreen(
             BackupStatusCard(
                 lastSuccessfulBackupAt = uiState.lastSuccessfulBackupAt,
                 backupOverdue = uiState.backupOverdue,
+            )
+            AutoBackupCard(
+                config = uiState.autoBackup,
+                busy = uiState.busy,
+                onPickFolder = { openTree.launch(null) },
+                onToggleEnabled = viewModel::onToggleAutoBackup,
+                onRunNow = viewModel::onRunAutoBackupNow,
+                onClearFolder = viewModel::onClearAutoBackupDirectory,
             )
             ExportCard(
                 busy = uiState.busy,
@@ -254,10 +279,121 @@ private fun BackupStatusCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "导出 JSON 到本机文件管理器，换机或清数据后可整库恢复（不含常用记账模板）。",
+                text = "导出 JSON 到本机文件管理器，换机或清数据后可整库恢复（含常用记账模板与主题偏好）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun AutoBackupCard(
+    config: AutoBackupConfig,
+    busy: Boolean,
+    onPickFolder: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onRunNow: () -> Unit,
+    onClearFolder: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "每周自动本地备份",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "纯离线写入你选定的文件夹，滚动保留最近 ${config.maxKeepCount} 份",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = config.enabled && config.hasDirectory,
+                    onCheckedChange = { checked ->
+                        if (checked && !config.hasDirectory) {
+                            onPickFolder()
+                        } else {
+                            onToggleEnabled(checked)
+                        }
+                    },
+                    enabled = !busy,
+                )
+            }
+            if (config.hasDirectory) {
+                Text(
+                    text = "目录：${config.folderLabel ?: "已选文件夹"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                config.lastRunAt?.let { lastRun ->
+                    Text(
+                        text = "上次自动备份：${formatDate(lastRun)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            config.lastError?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onPickFolder,
+                    enabled = !busy,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                ) {
+                    Text(if (config.hasDirectory) "更换文件夹" else "选择备份文件夹")
+                }
+                if (config.hasDirectory) {
+                    Button(
+                        onClick = onRunNow,
+                        enabled = !busy,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        Text("立即备份一次", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (config.hasDirectory) {
+                TextButton(
+                    onClick = onClearFolder,
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("解除绑定", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

@@ -4,7 +4,6 @@ import android.database.sqlite.SQLiteConstraintException
 import android.util.Log
 import androidx.room.withTransaction
 import com.expfal.yunayu.data.local.YunayuDatabase
-import com.expfal.yunayu.data.local.dao.ReportDao
 import com.expfal.yunayu.data.local.dao.TagDao
 import com.expfal.yunayu.data.local.dao.TransactionDao
 import com.expfal.yunayu.data.local.entity.TagEntity
@@ -19,9 +18,9 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** 将标签变更与受影响报告的标脏放在同一事务中。 */
+/** 在同一数据库事务中执行标签变更。 */
 internal fun interface TagWriteTransaction {
-    suspend fun run(change: suspend (ReportDao) -> Unit)
+    suspend fun run(change: suspend () -> Unit)
 }
 
 /** [TagRepository] 的 Room 实现。 */
@@ -29,7 +28,6 @@ internal fun interface TagWriteTransaction {
 class TagRepositoryImpl internal constructor(
     private val tagDao: TagDao,
     private val transactionDao: TransactionDao,
-    private val tagMergeExecutor: TagMergeExecutor,
     private val tagWrite: TagWriteTransaction,
 ) : TagRepository {
 
@@ -37,14 +35,12 @@ class TagRepositoryImpl internal constructor(
     constructor(
         tagDao: TagDao,
         transactionDao: TransactionDao,
-        tagMergeExecutor: TagMergeExecutor,
         database: YunayuDatabase,
     ) : this(
         tagDao,
         transactionDao,
-        tagMergeExecutor,
         TagWriteTransaction { change ->
-            database.withTransaction { change(database.reportDao()) }
+            database.withTransaction { change() }
         },
     )
 
@@ -119,7 +115,7 @@ class TagRepositoryImpl internal constructor(
     override suspend fun renameTag(tagId: Long, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) throw IllegalArgumentException("标签名不可为空")
-        tagWrite.run { reports ->
+        tagWrite.run {
             val all = tagDao.getAll()
             val target = all.firstOrNull { it.id == tagId }
                 ?: throw IllegalArgumentException("标签不存在：$tagId")
@@ -130,7 +126,6 @@ class TagRepositoryImpl internal constructor(
             }
             val affected = tagDao.renameById(tagId, trimmed, System.currentTimeMillis())
             if (affected == 0) throw IllegalArgumentException("标签不存在：$tagId")
-            invalidateReports(reports, listOf(tagId))
         }
     }
 
@@ -167,36 +162,13 @@ class TagRepositoryImpl internal constructor(
     }
 
     override suspend fun deleteTag(tagId: Long) {
-        tagWrite.run { reports ->
+        tagWrite.run {
             val all = tagDao.getAll()
             val target = all.firstOrNull { it.id == tagId }
                 ?: throw IllegalArgumentException("标签不存在：$tagId")
             if (target.parentId == null) throw IllegalArgumentException("根标签不可删除")
-            // 删除会级联清空交易的 tag_id，必须先按最新子树查出交易时间。
-            invalidateReports(reports, subtreeIds(all, tagId))
             tagDao.deleteById(tagId)
         }
-    }
-
-    private suspend fun invalidateReports(reports: ReportDao, tagIds: List<Long>) {
-        val epochs = tagIds.chunked(TAG_ID_BATCH_SIZE)
-            .flatMap { transactionDao.getOccurredAtsByTagIds(it) }
-            .distinct()
-        if (epochs.isNotEmpty()) reports.invalidateWhereAnyWindowContains(epochs)
-    }
-
-    override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) {
-        if (keepTagId == dropTagId) throw IllegalArgumentException("不可合并到自身")
-        val all = tagDao.getAll()
-        val byId = all.associateBy { it.id }
-        val keep = byId[keepTagId] ?: throw IllegalArgumentException("标签不存在：$keepTagId")
-        val drop = byId[dropTagId] ?: throw IllegalArgumentException("标签不存在：$dropTagId")
-        if (keep.parentId == null || drop.parentId == null) {
-            throw IllegalArgumentException("根标签不可合并")
-        }
-        // drop 必须为叶子：tags 子树外键 ON DELETE CASCADE，带子级删除会误删整棵子树
-        if (all.any { it.parentId == dropTagId }) throw IllegalArgumentException("仅叶子标签可合并")
-        tagMergeExecutor.merge(keepTagId, dropTagId)
     }
 
     private fun TagEntity.toDomain(): Tag = Tag(

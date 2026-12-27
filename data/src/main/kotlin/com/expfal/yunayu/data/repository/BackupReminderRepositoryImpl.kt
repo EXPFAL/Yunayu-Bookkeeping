@@ -16,7 +16,7 @@ private val Context.backupReminderDataStore by preferencesDataStore(name = "back
 
 @Singleton
 class BackupReminderRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : BackupReminderRepository {
 
     override fun observeLastSuccessfulBackupAt(): Flow<Long?> =

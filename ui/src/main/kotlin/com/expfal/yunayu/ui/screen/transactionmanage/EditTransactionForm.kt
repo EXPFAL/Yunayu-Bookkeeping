@@ -101,6 +101,8 @@ internal fun EditEntryLayout(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onEvaluate: () -> Unit,
     onSave: () -> Unit,
     fields: @Composable () -> Unit,
 ) {
@@ -140,6 +142,8 @@ internal fun EditEntryLayout(
                     onDigit = onDigit,
                     onDelete = onDelete,
                     onClear = onClear,
+                    onOperator = onOperator,
+                    onEvaluate = onEvaluate,
                     onSave = onSave,
                     saveEnabled = saveEnabled,
                     saving = saving,

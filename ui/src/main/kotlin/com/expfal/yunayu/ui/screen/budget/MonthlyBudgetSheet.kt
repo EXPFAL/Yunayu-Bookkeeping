@@ -166,6 +166,21 @@ fun MonthlyBudgetSheet(
                     }
                 }
             }
+            if (uiState.monthlySubscriptionCents > 0L) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "含 ${uiState.activeSubscriptionCount} 项生效订阅，月均固定开支 ¥${formatCents(uiState.monthlySubscriptionCents)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
             if (uiState.recommendations.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 val recent = uiState.recentExpenses

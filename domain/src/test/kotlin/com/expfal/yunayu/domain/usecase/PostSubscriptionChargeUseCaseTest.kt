@@ -187,8 +187,6 @@ class PostSubscriptionChargeUseCaseTest {
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = error("unused")
 
         override suspend fun deleteTag(tagId: Long) = Unit
-
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
     }
 
     private class FakeAccountRepository(

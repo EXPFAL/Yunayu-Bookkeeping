@@ -25,6 +25,8 @@ data class LedgerBackup(
     val monthlyBudgetCents: Long,
     val lastUsedAccountId: Long?,
     val subscriptionReminderKeys: Set<String>,
+    val quickAddTemplates: List<BackupQuickAddTemplate> = emptyList(),
+    val themeMode: String? = null,
 ) {
     companion object {
         const val FORMAT = "yunayu-backup"
@@ -112,4 +114,14 @@ data class BackupReport(
     val contentVersion: String,
     val generatedAt: Long,
     val localInsights: String,
+)
+
+data class BackupQuickAddTemplate(
+    val id: Long,
+    val name: String,
+    val amountCents: Long,
+    val type: String,
+    val tagId: Long?,
+    val accountId: Long?,
+    val note: String,
 )

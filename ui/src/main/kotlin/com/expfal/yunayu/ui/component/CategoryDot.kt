@@ -307,7 +307,7 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
                 lineTo(18.2f * u, 10.5f * u)
                 lineTo(20f * u, 7f * u)
                 lineTo(15.5f * u, 4.5f * u)
-                quadraticBezierTo(12f * u, 7.5f * u, 8.5f * u, 4.5f * u)
+                quadraticTo(12f * u, 7.5f * u, 8.5f * u, 4.5f * u)
                 close()
             }
             drawPath(p, color, style = stroke)
@@ -384,12 +384,12 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
         CategoryGlyph.BOOK -> {
             val p = Path().apply {
                 moveTo(12f * u, 6.5f * u)
-                quadraticBezierTo(8f * u, 4.5f * u, 3.5f * u, 5.5f * u)
+                quadraticTo(8f * u, 4.5f * u, 3.5f * u, 5.5f * u)
                 lineTo(3.5f * u, 18.5f * u)
-                quadraticBezierTo(8f * u, 17.5f * u, 12f * u, 19.5f * u)
-                quadraticBezierTo(16f * u, 17.5f * u, 20.5f * u, 18.5f * u)
+                quadraticTo(8f * u, 17.5f * u, 12f * u, 19.5f * u)
+                quadraticTo(16f * u, 17.5f * u, 20.5f * u, 18.5f * u)
                 lineTo(20.5f * u, 5.5f * u)
-                quadraticBezierTo(16f * u, 4.5f * u, 12f * u, 6.5f * u)
+                quadraticTo(16f * u, 4.5f * u, 12f * u, 6.5f * u)
                 close()
             }
             drawPath(p, color, style = stroke)
@@ -429,7 +429,7 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
             val base = Path().apply {
                 moveTo(6.5f * u, 11.8f * u)
                 lineTo(6.5f * u, 16.5f * u)
-                quadraticBezierTo(12f * u, 19.5f * u, 17.5f * u, 16.5f * u)
+                quadraticTo(12f * u, 19.5f * u, 17.5f * u, 16.5f * u)
                 lineTo(17.5f * u, 11.8f * u)
             }
             drawPath(base, color, style = stroke)
@@ -464,16 +464,16 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
         CategoryGlyph.FISH -> {
             val wave = Path().apply {
                 moveTo(3.5f * u, 17.5f * u)
-                quadraticBezierTo(6.5f * u, 14.5f * u, 9.5f * u, 17.5f * u)
-                quadraticBezierTo(12.5f * u, 20.5f * u, 15.5f * u, 17.5f * u)
-                quadraticBezierTo(18f * u, 15f * u, 20.5f * u, 17.5f * u)
+                quadraticTo(6.5f * u, 14.5f * u, 9.5f * u, 17.5f * u)
+                quadraticTo(12.5f * u, 20.5f * u, 15.5f * u, 17.5f * u)
+                quadraticTo(18f * u, 15f * u, 20.5f * u, 17.5f * u)
             }
             drawPath(wave, color, style = stroke)
             val hook = Path().apply {
                 moveTo(13.5f * u, 4f * u)
                 lineTo(13.5f * u, 11f * u)
-                quadraticBezierTo(13.5f * u, 14.2f * u, 10.5f * u, 14.2f * u)
-                quadraticBezierTo(8f * u, 14.2f * u, 8f * u, 11.5f * u)
+                quadraticTo(13.5f * u, 14.2f * u, 10.5f * u, 14.2f * u)
+                quadraticTo(8f * u, 14.2f * u, 8f * u, 11.5f * u)
             }
             drawPath(hook, color, style = stroke)
         }
@@ -557,8 +557,8 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
             val curve = Path().apply {
                 moveTo(5f * u, 10f * u)
                 lineTo(14.5f * u, 10f * u)
-                quadraticBezierTo(19.5f * u, 10f * u, 19.5f * u, 14.5f * u)
-                quadraticBezierTo(19.5f * u, 18.5f * u, 14.5f * u, 18.5f * u)
+                quadraticTo(19.5f * u, 10f * u, 19.5f * u, 14.5f * u)
+                quadraticTo(19.5f * u, 18.5f * u, 14.5f * u, 18.5f * u)
                 lineTo(11f * u, 18.5f * u)
             }
             drawPath(curve, color, style = stroke)
@@ -607,7 +607,7 @@ private fun DrawScope.drawCategoryGlyph(glyph: CategoryGlyph, color: Color, stro
             val p = Path().apply {
                 moveTo(4.5f * u, 11.5f * u)
                 lineTo(4.5f * u, 5.5f * u)
-                quadraticBezierTo(4.5f * u, 4.5f * u, 5.5f * u, 4.5f * u)
+                quadraticTo(4.5f * u, 4.5f * u, 5.5f * u, 4.5f * u)
                 lineTo(11.5f * u, 4.5f * u)
                 lineTo(19.5f * u, 12.5f * u)
                 lineTo(12.5f * u, 19.5f * u)

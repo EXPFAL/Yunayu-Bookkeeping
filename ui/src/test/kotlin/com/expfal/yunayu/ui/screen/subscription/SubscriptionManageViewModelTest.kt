@@ -15,6 +15,7 @@ import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.PostSubscriptionChargeUseCase
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.extension.RegisterExtension
 import java.time.LocalDate
 import java.time.ZoneId
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SubscriptionManageViewModelTest {
 
     @JvmField
@@ -159,7 +161,6 @@ class SubscriptionManageViewModelTest {
         override suspend fun renameTag(tagId: Long, newName: String) = Unit
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = error("unused")
         override suspend fun deleteTag(tagId: Long) = Unit
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
     }
 
     private class FakeAccountRepository : AccountRepository {

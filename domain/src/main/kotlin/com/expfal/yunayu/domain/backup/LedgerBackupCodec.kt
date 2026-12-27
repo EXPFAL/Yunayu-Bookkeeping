@@ -2,6 +2,7 @@ package com.expfal.yunayu.domain.backup
 
 import com.expfal.yunayu.domain.backup.BackupJsonReader.Row
 import com.expfal.yunayu.domain.model.BackupAccount
+import com.expfal.yunayu.domain.model.BackupQuickAddTemplate
 import com.expfal.yunayu.domain.model.BackupReport
 import com.expfal.yunayu.domain.model.BackupSubscription
 import com.expfal.yunayu.domain.model.BackupTag
@@ -68,7 +69,17 @@ object LedgerBackupCodec {
             if (i > 0) append(',')
             append('"').append(escape(key)).append('"')
         }
-        append(']')
+        append("],\"quickAddTemplates\":[")
+        backup.quickAddTemplates.forEachIndexed { i, t ->
+            if (i > 0) append(',')
+            appendQuickAddTemplate(t)
+        }
+        append("],")
+        if (backup.themeMode == null) {
+            append("\"themeMode\":null")
+        } else {
+            appendJsonString("themeMode", backup.themeMode)
+        }
         append('}')
         Unit
     }
@@ -84,6 +95,7 @@ object LedgerBackupCodec {
         var subscriptions: List<BackupSubscription>? = null
         var reports: List<BackupReport>? = null
         var reminderKeys = emptySet<String>()
+        var quickAddTemplates = emptyList<BackupQuickAddTemplate>()
         val root = reader.readRoot { key ->
             when (key) {
                 "accounts" -> accounts = reader.rows(::parseAccount)
@@ -93,6 +105,7 @@ object LedgerBackupCodec {
                 "subscriptions" -> subscriptions = reader.rows(::parseSubscription)
                 "reports" -> reports = reader.rows(::parseReport)
                 "subscriptionReminderKeys" -> reminderKeys = reader.strings()
+                "quickAddTemplates" -> quickAddTemplates = reader.rows(::parseQuickAddTemplate)
                 else -> return@readRoot false
             }
             true
@@ -113,6 +126,8 @@ object LedgerBackupCodec {
             monthlyBudgetCents = root.long("monthlyBudgetCents", 0L),
             lastUsedAccountId = root.longOrNull("lastUsedAccountId"),
             subscriptionReminderKeys = reminderKeys,
+            quickAddTemplates = quickAddTemplates,
+            themeMode = root.stringOrNull("themeMode"),
         )
     }
 
@@ -266,6 +281,24 @@ object LedgerBackupCodec {
         append('}')
     }
 
+    private fun Appendable.appendQuickAddTemplate(t: BackupQuickAddTemplate) {
+        append('{')
+        appendJsonNumber("id", t.id)
+        append(',')
+        appendJsonString("name", t.name)
+        append(',')
+        appendJsonNumber("amountCents", t.amountCents)
+        append(',')
+        appendJsonString("type", t.type)
+        append(',')
+        if (t.tagId == null) append("\"tagId\":null") else appendJsonNumber("tagId", t.tagId)
+        append(',')
+        if (t.accountId == null) append("\"accountId\":null") else appendJsonNumber("accountId", t.accountId)
+        append(',')
+        appendJsonString("note", t.note)
+        append('}')
+    }
+
     private fun Appendable.appendJsonString(key: String, value: String) {
         append('"').append(key).append("\":\"").append(escape(value)).append('"')
     }
@@ -362,5 +395,15 @@ object LedgerBackupCodec {
         contentVersion = o.string("contentVersion", ""),
         generatedAt = o.long("generatedAt", 0L),
         localInsights = o.string("localInsights", ""),
+    )
+
+    private fun parseQuickAddTemplate(o: Row): BackupQuickAddTemplate = BackupQuickAddTemplate(
+        id = o.long("id"),
+        name = o.string("name"),
+        amountCents = o.long("amountCents"),
+        type = o.string("type"),
+        tagId = o.longOrNull("tagId"),
+        accountId = o.longOrNull("accountId"),
+        note = o.string("note", ""),
     )
 }

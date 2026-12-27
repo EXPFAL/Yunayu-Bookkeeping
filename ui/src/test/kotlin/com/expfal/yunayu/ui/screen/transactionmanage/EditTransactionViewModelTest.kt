@@ -11,10 +11,7 @@ import com.expfal.yunayu.domain.model.TagDeleteImpact
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.repository.AccountRepository
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.usecase.UpdateTransactionUseCase
@@ -139,7 +136,6 @@ class EditTransactionViewModelTest {
                 ),
             )
         }
-        val reportRepo = FakeReportRepository()
         val accountRepo = FakeAccountRepository().apply {
             accounts = listOf(Account(id = 9L, name = "微信"))
         }
@@ -147,7 +143,7 @@ class EditTransactionViewModelTest {
             rootTags = listOf(Tag(id = 1L, name = "学习"))
             childrenByParent = mapOf(1L to listOf(Tag(id = 3L, name = "教材", parentId = 1L)))
         }
-        val vm = viewModel(txRepo, accountRepo, tagRepo, reportRepo)
+        val vm = viewModel(txRepo, accountRepo, tagRepo)
         val events = mutableListOf<EditTransactionEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             vm.events.collect { events.add(it) }
@@ -166,22 +162,20 @@ class EditTransactionViewModelTest {
         assertEquals(3L, updated.tagId)
         assertEquals(9L, updated.accountId)
         assertEquals(900L, updated.occurredAt)
-        assertEquals(listOf(900L), reportRepo.invalidated)
         assertEquals(listOf(EditTransactionEvent.Saved), events)
         assertFalse(vm.uiState.value.saving)
         assertFalse(vm.uiState.value.saveFailed)
     }
 
     @Test
-    fun `save failure emits SaveFailed without invalidation`() = runTest {
+    fun `save failure emits SaveFailed`() = runTest {
         val txRepo = FakeTransactionRepository().apply {
             entityById = mapOf(
                 42L to Transaction(id = 42L, amountCents = 2_500L, occurredAt = 900L),
             )
             updateError = IllegalStateException("db down")
         }
-        val reportRepo = FakeReportRepository()
-        val vm = viewModel(txRepo, FakeAccountRepository(), FakeTagRepository(), reportRepo)
+        val vm = viewModel(txRepo, FakeAccountRepository(), FakeTagRepository())
         val events = mutableListOf<EditTransactionEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             vm.events.collect { events.add(it) }
@@ -195,7 +189,6 @@ class EditTransactionViewModelTest {
         assertEquals(listOf(EditTransactionEvent.SaveFailed), events)
         assertTrue(vm.uiState.value.saveFailed)
         assertFalse(vm.uiState.value.saving)
-        assertTrue(reportRepo.invalidated.isEmpty())
     }
 
     @Test
@@ -205,8 +198,7 @@ class EditTransactionViewModelTest {
                 42L to Transaction(id = 42L, amountCents = 2_500L, occurredAt = 900L),
             )
         }
-        val reportRepo = FakeReportRepository()
-        val vm = viewModel(txRepo, FakeAccountRepository(), FakeTagRepository(), reportRepo)
+        val vm = viewModel(txRepo, FakeAccountRepository(), FakeTagRepository())
 
         vm.open(42L)
         runCurrent()
@@ -217,19 +209,17 @@ class EditTransactionViewModelTest {
         runCurrent()
 
         assertTrue(txRepo.updated.isEmpty())
-        assertTrue(reportRepo.invalidated.isEmpty())
     }
 
     private fun viewModel(
         txRepo: TransactionRepository,
         accountRepo: AccountRepository = FakeAccountRepository(),
         tagRepo: TagRepository = FakeTagRepository(),
-        reportRepo: ReportRepository = FakeReportRepository(),
     ) = EditTransactionViewModel(
         transactionRepository = txRepo,
         accountRepository = accountRepo,
         tagRepository = tagRepo,
-        updateTransactionUseCase = UpdateTransactionUseCase(txRepo, reportRepo),
+        updateTransactionUseCase = UpdateTransactionUseCase(txRepo),
     )
 
     /** [TransactionRepository] 手写 fake：按主键返回交易，记录 updateTransaction 入参，可配置更新异常。 */
@@ -362,23 +352,5 @@ class EditTransactionViewModelTest {
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = TagDeleteImpact(0, 0, emptyList())
 
         override suspend fun deleteTag(tagId: Long) = Unit
-
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
-    }
-
-    /** [ReportRepository] 手写 fake：记录标脏调用。 */
-    private class FakeReportRepository : ReportRepository {
-
-        val invalidated = mutableListOf<Long>()
-
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidated += epochMillis
-        }
     }
 }

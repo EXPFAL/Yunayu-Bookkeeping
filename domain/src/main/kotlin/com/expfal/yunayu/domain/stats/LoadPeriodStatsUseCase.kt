@@ -1,24 +1,37 @@
 package com.expfal.yunayu.domain.stats
 
+import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.RecentTransaction
+import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.report.model.CategoryShare
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
+import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.util.TimeWindow
 import com.expfal.yunayu.domain.util.TimeWindows
+import kotlinx.coroutines.CancellationException
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
-/** 近 6 期趋势中的一个柱点。 */
+/** 趋势图中的一个柱点（周/月为近 6 期，年为 1–12 月）。 */
 data class PeriodTrendPoint(
     val periodKey: String,
     val shortLabel: String,
     val anchorDate: LocalDate,
     val expenseCents: Long,
     val isSelected: Boolean,
+)
+
+/** 支出按根类（生活 / 学习 / 娱乐 / 社交 / 未分类）聚合后的占比项。 */
+data class RootCategoryShare(
+    val rootTagId: Long?,
+    val rootName: String,
+    val cents: Long,
+    val percent: Int,
+    val leafTagIds: Set<Long>,
 )
 
 /** 单页实时「统计」快照（不落库、不标脏，切换周期即时计算）。 */
@@ -38,14 +51,17 @@ data class PeriodStats(
     val expenseDeltaPercent: Int?,
     val trend: List<PeriodTrendPoint>,
     val categories: List<CategoryShare>,
+    val expenseRootCategories: List<RootCategoryShare> = emptyList(),
+    val incomeCategories: List<CategoryShare> = emptyList(),
     val topExpenses: List<RecentTransaction>,
 )
 
 /**
- * 实时计算指定周或月的统计数据：收支总览、近 6 期支出趋势、分类占比与本期大额支出 Top 3。
+ * 实时计算指定周、月或年的统计数据：收支总览、趋势、支出大类/细项占比、收入分类占比与本期大额支出。
  */
 class LoadPeriodStatsUseCase(
     private val transactionRepository: TransactionRepository,
+    private val tagRepository: TagRepository? = null,
 ) {
 
     suspend operator fun invoke(
@@ -53,9 +69,6 @@ class LoadPeriodStatsUseCase(
         anchorDate: LocalDate,
         today: LocalDate = LocalDate.now(),
     ): PeriodStats {
-        require(periodType == ReportPeriodType.WEEKLY || periodType == ReportPeriodType.MONTHLY) {
-            "仅支持周/月统计: $periodType"
-        }
         val normalizedAnchor = normalizeAnchor(periodType, anchorDate)
         val currentAnchor = normalizeAnchor(periodType, today)
         val window = windowFor(periodType, normalizedAnchor)
@@ -63,15 +76,19 @@ class LoadPeriodStatsUseCase(
 
         val totals = transactionRepository.getWindowTotals(window.startInclusiveMs, window.endExclusiveMs)
         val prevTotals = transactionRepository.getWindowTotals(prevWindow.startInclusiveMs, prevWindow.endExclusiveMs)
-        val rawCategories = transactionRepository.getExpenseByCategory(window.startInclusiveMs, window.endExclusiveMs)
+        val rawExpenseCategories = transactionRepository.getExpenseByCategory(window.startInclusiveMs, window.endExclusiveMs)
+        val rawIncomeCategories = transactionRepository.getIncomeByCategory(window.startInclusiveMs, window.endExclusiveMs)
         val periodTransactions = transactionRepository.getBetween(window.startInclusiveMs, window.endExclusiveMs)
 
-        val trend = buildTrend(periodType, normalizedAnchor)
-        val categories = toCategoryShares(rawCategories, totals.expenseCents)
+        val trend = buildTrend(periodType, normalizedAnchor, today)
+        val categories = toCategoryShares(rawExpenseCategories, totals.expenseCents)
+        val incomeCategories = toCategoryShares(rawIncomeCategories, totals.incomeCents)
+        val expenseRootCategories = buildRootCategoryShares(rawExpenseCategories, totals.expenseCents)
+        val topLimit = if (periodType == ReportPeriodType.ANNUAL) ANNUAL_TOP_EXPENSE_LIMIT else TOP_EXPENSE_LIMIT
         val topExpenses = periodTransactions
             .filter { it.type == TransactionType.EXPENSE }
             .sortedWith(compareByDescending<RecentTransaction> { it.amountCents }.thenByDescending { it.occurredAt })
-            .take(TOP_EXPENSE_LIMIT)
+            .take(topLimit)
 
         val elapsedDays = elapsedDays(periodType, normalizedAnchor, today)
         val dailyAvg = if (totals.expenseCents > 0L) totals.expenseCents / elapsedDays else 0L
@@ -93,6 +110,8 @@ class LoadPeriodStatsUseCase(
             expenseDeltaPercent = deltaPercent,
             trend = trend,
             categories = categories,
+            expenseRootCategories = expenseRootCategories,
+            incomeCategories = incomeCategories,
             topExpenses = topExpenses,
         )
     }
@@ -100,29 +119,91 @@ class LoadPeriodStatsUseCase(
     private suspend fun buildTrend(
         periodType: ReportPeriodType,
         selectedAnchor: LocalDate,
-    ): List<PeriodTrendPoint> = (-(TREND_LENGTH - 1)..0).map { offset ->
-        val anchor = stepAnchor(periodType, selectedAnchor, offset)
-        val w = windowFor(periodType, anchor)
-        val t = transactionRepository.getWindowTotals(w.startInclusiveMs, w.endExclusiveMs)
-        PeriodTrendPoint(
-            periodKey = w.periodKey,
-            shortLabel = formatShortLabel(periodType, anchor),
-            anchorDate = anchor,
-            expenseCents = t.expenseCents,
-            isSelected = offset == 0,
-        )
+        today: LocalDate,
+    ): List<PeriodTrendPoint> = if (periodType == ReportPeriodType.ANNUAL) {
+        val year = selectedAnchor.year
+        (1..12).map { month ->
+            val anchor = LocalDate.of(year, month, 1)
+            val w = TimeWindows.monthWindow(anchor)
+            val t = transactionRepository.getWindowTotals(w.startInclusiveMs, w.endExclusiveMs)
+            PeriodTrendPoint(
+                periodKey = w.periodKey,
+                shortLabel = "${month}月",
+                anchorDate = anchor,
+                expenseCents = t.expenseCents,
+                isSelected = year == today.year && month == today.monthValue,
+            )
+        }
+    } else {
+        (-(TREND_LENGTH - 1)..0).map { offset ->
+            val anchor = stepAnchor(periodType, selectedAnchor, offset)
+            val w = windowFor(periodType, anchor)
+            val t = transactionRepository.getWindowTotals(w.startInclusiveMs, w.endExclusiveMs)
+            PeriodTrendPoint(
+                periodKey = w.periodKey,
+                shortLabel = formatShortLabel(periodType, anchor),
+                anchorDate = anchor,
+                expenseCents = t.expenseCents,
+                isSelected = offset == 0,
+            )
+        }
+    }
+
+    private suspend fun buildRootCategoryShares(
+        raw: List<CategoryExpense>,
+        totalExpenseCents: Long,
+    ): List<RootCategoryShare> {
+        if (totalExpenseCents <= 0L) return emptyList()
+        val positive = raw.filter { it.cents > 0L }
+        if (positive.isEmpty()) return emptyList()
+        val allTags = runCatching { tagRepository?.getAll().orEmpty() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(emptyList())
+        val tagById = allTags.associateBy { it.id }
+
+        fun resolveRoot(tagId: Long?): Tag? {
+            var current = tagId?.let { tagById[it] } ?: return null
+            val visited = hashSetOf(current.id)
+            while (current.parentId != null) {
+                val parent = tagById[current.parentId] ?: break
+                if (!visited.add(parent.id)) break
+                current = parent
+            }
+            return current
+        }
+
+        val grouped = linkedMapOf<Long?, Pair<String, MutableList<CategoryExpense>>>()
+        positive.forEach { item ->
+            val root = resolveRoot(item.tagId)
+            val key = root?.id
+            val name = root?.name ?: "未分类"
+            grouped.getOrPut(key) { name to mutableListOf() }.second.add(item)
+        }
+
+        return grouped.entries.map { (rootId, entry) ->
+            val (name, items) = entry
+            val sumCents = items.sumOf { it.cents }
+            val percent = (sumCents * 100.0 / totalExpenseCents).roundToInt().coerceIn(0, 100)
+            RootCategoryShare(
+                rootTagId = rootId,
+                rootName = name,
+                cents = sumCents,
+                percent = percent,
+                leafTagIds = items.mapNotNull { it.tagId }.toSet(),
+            )
+        }.sortedByDescending { it.cents }
     }
 
     private fun toCategoryShares(
-        raw: List<com.expfal.yunayu.domain.model.CategoryExpense>,
-        totalExpenseCents: Long,
+        raw: List<CategoryExpense>,
+        totalCents: Long,
     ): List<CategoryShare> {
-        if (totalExpenseCents <= 0L) return emptyList()
+        if (totalCents <= 0L) return emptyList()
         return raw
             .filter { it.cents > 0L }
             .sortedByDescending { it.cents }
             .map { item ->
-                val share = (item.cents * 100.0 / totalExpenseCents).roundToInt().coerceIn(0, 100)
+                val share = (item.cents * 100.0 / totalCents).roundToInt().coerceIn(0, 100)
                 CategoryShare(
                     tagName = item.tagName ?: "未分类",
                     cents = item.cents,
@@ -149,7 +230,11 @@ class LoadPeriodStatsUseCase(
             } else {
                 anchor.lengthOfMonth()
             }
-            ReportPeriodType.ANNUAL -> 1
+            ReportPeriodType.ANNUAL -> if (anchor == currentAnchor) {
+                today.dayOfYear.coerceAtLeast(1)
+            } else {
+                anchor.lengthOfYear()
+            }
         }
     }
 
@@ -199,7 +284,11 @@ class LoadPeriodStatsUseCase(
         } else {
             "${anchor.year} 年 ${anchor.monthValue} 月"
         }
-        ReportPeriodType.ANNUAL -> "${anchor.year} 年"
+        ReportPeriodType.ANNUAL -> if (anchor == currentAnchor) {
+            "今年"
+        } else {
+            "${anchor.year} 年"
+        }
     }
 
     private fun formatShortLabel(periodType: ReportPeriodType, anchor: LocalDate): String =
@@ -212,5 +301,6 @@ class LoadPeriodStatsUseCase(
     companion object {
         const val TREND_LENGTH = 6
         const val TOP_EXPENSE_LIMIT = 3
+        const val ANNUAL_TOP_EXPENSE_LIMIT = 5
     }
 }

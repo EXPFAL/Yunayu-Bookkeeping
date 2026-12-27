@@ -88,6 +88,9 @@ data class TransactionManageUiState(
     val tab: ManageTab = ManageTab.TRANSACTIONS,
     val transfers: List<TransferRow> = emptyList(),
     val pendingTransferDelete: TransferRow? = null,
+    val selectionMode: Boolean = false,
+    val selectedTransactionIds: Set<Long> = emptySet(),
+    val pendingBatchDelete: Boolean = false,
 )
 
 /** 收支管理屏对外暴露的一次性事件。 */
@@ -96,7 +99,10 @@ sealed interface TransactionManageEvent {
     /** 交易删除成功，列表由观察链自动刷新。 */
     data object Deleted : TransactionManageEvent
 
-    /** 交易删除失败，提示 UI 温和反馈。 */
+    /** 批量整理操作成功，提示 UI 温和反馈。 */
+    data class BatchUpdated(val message: String) : TransactionManageEvent
+
+    /** 交易删除或批量操作失败，提示 UI 温和反馈。 */
     data object Failed : TransactionManageEvent
 }
 
@@ -148,18 +154,28 @@ class TransactionManageViewModel @Inject constructor(
     }
 
     /**
-     * 应用报告下钻窗口：自定义半开区间 + 标签集合（可空集合表示不过滤标签）。
+     * 应用报告下钻窗口：自定义半开区间 + 标签集合（可空集合表示不过滤标签）+ 可选收支类型与未分类条件。
      */
-    fun applyWindowFilter(startMs: Long, endMs: Long, tagIds: Set<Long>) {
+    fun applyWindowFilter(
+        startMs: Long,
+        endMs: Long,
+        tagIds: Set<Long>,
+        typeFilter: TransactionType? = null,
+        uncategorizedOnly: Boolean = false,
+    ) {
         _uiState.update {
             it.copy(
                 tab = ManageTab.TRANSACTIONS,
                 timeRange = TimeFilter.CUSTOM,
                 customWindow = startMs to endMs,
-                selectedTagIds = tagIds,
-                uncategorizedOnly = false,
+                selectedTagIds = if (uncategorizedOnly) emptySet() else tagIds,
+                typeFilter = typeFilter,
+                uncategorizedOnly = uncategorizedOnly,
                 keyword = "",
                 accountFilter = AccountFilter.All,
+                selectionMode = false,
+                selectedTransactionIds = emptySet(),
+                pendingBatchDelete = false,
             )
         }
     }
@@ -238,7 +254,7 @@ class TransactionManageViewModel @Inject constructor(
         if (_uiState.value.busy) return
         _uiState.update { it.copy(busy = true) }
         viewModelScope.launch {
-            runCatching { deleteTransactionUseCase(pending.id, pending.occurredAt) }
+            runCatching { deleteTransactionUseCase(pending.id) }
                 .onSuccess {
                     _events.tryEmit(TransactionManageEvent.Deleted)
                     _uiState.update { it.copy(busy = false, pendingDelete = null) }
@@ -257,14 +273,134 @@ class TransactionManageViewModel @Inject constructor(
         _uiState.update { it.copy(pendingDelete = null) }
     }
 
-    /** 切换「收支 / 转账」列表维度；清空两侧待确认删除，避免跨 Tab 弹窗叠加。 */
+    /** 切换「收支 / 转账」列表维度；清空两侧待确认删除与多选状态，避免跨 Tab 弹窗叠加。 */
     fun selectTab(tab: ManageTab) {
         _uiState.update {
             it.copy(
                 tab = tab,
                 pendingDelete = null,
                 pendingTransferDelete = null,
+                selectionMode = false,
+                selectedTransactionIds = emptySet(),
+                pendingBatchDelete = false,
             )
+        }
+    }
+
+    /** 进入批量多选模式（长按某笔交易时带入 [initialId]）。 */
+    fun enterSelectionMode(initialId: Long? = null) {
+        if (_uiState.value.tab != ManageTab.TRANSACTIONS) return
+        _uiState.update { state ->
+            state.copy(
+                selectionMode = true,
+                selectedTransactionIds = initialId?.let { setOf(it) } ?: emptySet(),
+                pendingBatchDelete = false,
+            )
+        }
+    }
+
+    /** 退出批量多选模式并清空已选集合。 */
+    fun exitSelectionMode() {
+        _uiState.update {
+            it.copy(
+                selectionMode = false,
+                selectedTransactionIds = emptySet(),
+                pendingBatchDelete = false,
+            )
+        }
+    }
+
+    /** 切换单笔交易选中态。 */
+    fun toggleTransactionSelection(id: Long) {
+        _uiState.update { state ->
+            val next = if (id in state.selectedTransactionIds) {
+                state.selectedTransactionIds - id
+            } else {
+                state.selectedTransactionIds + id
+            }
+            state.copy(selectedTransactionIds = next)
+        }
+    }
+
+    /** 全选或取消全选当前可见交易列表。 */
+    fun toggleSelectAllVisible() {
+        _uiState.update { state ->
+            val visibleIds = state.transactions.map { it.id }.toSet()
+            if (visibleIds.isEmpty()) return@update state
+            val allSelected = visibleIds.all { it in state.selectedTransactionIds }
+            state.copy(selectedTransactionIds = if (allSelected) emptySet() else visibleIds)
+        }
+    }
+
+    /** 批量修改所选交易分类；传 `null` 表示设为未分类。 */
+    fun batchAssignTag(tagId: Long?) {
+        val ids = _uiState.value.selectedTransactionIds.toList()
+        if (ids.isEmpty() || _uiState.value.busy) return
+        runBatchAction(
+            successMessage = "已更新 ${ids.size} 笔分类",
+            logTag = "Failed to batch assign tag",
+        ) {
+            transactionRepository.updateTagForIds(ids, tagId)
+        }
+    }
+
+    /** 批量修改所选交易账户；传 `null` 表示未指定账户。 */
+    fun batchAssignAccount(accountId: Long?) {
+        val ids = _uiState.value.selectedTransactionIds.toList()
+        if (ids.isEmpty() || _uiState.value.busy) return
+        runBatchAction(
+            successMessage = "已更新 ${ids.size} 笔账户",
+            logTag = "Failed to batch assign account",
+        ) {
+            transactionRepository.updateAccountForIds(ids, accountId)
+        }
+    }
+
+    fun requestBatchDelete() {
+        if (_uiState.value.selectedTransactionIds.isEmpty()) return
+        _uiState.update { it.copy(pendingBatchDelete = true) }
+    }
+
+    fun cancelBatchDelete() {
+        _uiState.update { it.copy(pendingBatchDelete = false) }
+    }
+
+    fun confirmBatchDelete() {
+        val ids = _uiState.value.selectedTransactionIds.toList()
+        if (ids.isEmpty() || _uiState.value.busy) return
+        runBatchAction(
+            successMessage = "已删除 ${ids.size} 笔记录",
+            logTag = "Failed to batch delete transactions",
+        ) {
+            transactionRepository.deleteByIds(ids)
+        }
+    }
+
+    private fun runBatchAction(
+        successMessage: String,
+        logTag: String,
+        action: suspend () -> Unit,
+    ) {
+        _uiState.update { it.copy(busy = true, pendingBatchDelete = false) }
+        viewModelScope.launch {
+            runCatching { action() }
+                .onSuccess {
+                    _events.tryEmit(TransactionManageEvent.BatchUpdated(successMessage))
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            selectionMode = false,
+                            selectedTransactionIds = emptySet(),
+                            pendingBatchDelete = false,
+                        )
+                    }
+                }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.e(TAG, logTag, throwable)
+                    _events.tryEmit(TransactionManageEvent.Failed)
+                    _uiState.update { it.copy(busy = false, pendingBatchDelete = false) }
+                }
         }
     }
 

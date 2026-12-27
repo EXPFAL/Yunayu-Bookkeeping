@@ -1,6 +1,5 @@
 package com.expfal.yunayu.ui.di
 
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
 import com.expfal.yunayu.domain.usecase.DeleteTransactionUseCase
@@ -26,8 +25,7 @@ object TransactionManageModule {
     @Provides
     fun provideDeleteTransactionUseCase(
         transactionRepository: TransactionRepository,
-        reportRepository: ReportRepository,
-    ): DeleteTransactionUseCase = DeleteTransactionUseCase(transactionRepository, reportRepository)
+    ): DeleteTransactionUseCase = DeleteTransactionUseCase(transactionRepository)
 
     @Provides
     fun provideDeleteTransferUseCase(
@@ -37,8 +35,7 @@ object TransactionManageModule {
     @Provides
     fun provideUpdateTransactionUseCase(
         transactionRepository: TransactionRepository,
-        reportRepository: ReportRepository,
-    ): UpdateTransactionUseCase = UpdateTransactionUseCase(transactionRepository, reportRepository)
+    ): UpdateTransactionUseCase = UpdateTransactionUseCase(transactionRepository)
 
     @Provides
     fun provideUpdateTransferUseCase(

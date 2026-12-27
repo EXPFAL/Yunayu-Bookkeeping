@@ -4,6 +4,7 @@ import com.expfal.yunayu.domain.backup.LedgerBackupCodec
 import com.expfal.yunayu.domain.model.BackupTag
 import com.expfal.yunayu.domain.model.LedgerBackup
 import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
+import com.expfal.yunayu.domain.model.ThemeMode
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.repository.BackupRepository
 import kotlinx.coroutines.currentCoroutineContext
@@ -70,6 +71,21 @@ class ImportBackupUseCase(
             require(sub.defaultAccountId == null || sub.defaultAccountId in accountIds) {
                 "订阅 ${sub.id} 引用的账户不存在"
             }
+        }
+        if (backup.quickAddTemplates.isNotEmpty()) {
+            backup.quickAddTemplates.validIds("常用模板") { it.id }
+            for (tpl in backup.quickAddTemplates) {
+                require(tpl.amountCents > 0 && TransactionType.entries.any { it.name == tpl.type }) {
+                    "常用模板 ${tpl.id} 金额或类型有误"
+                }
+                require(tpl.tagId == null || tpl.tagId in tagIds) { "常用模板 ${tpl.id} 引用的标签不存在" }
+                require(tpl.accountId == null || tpl.accountId in accountIds) {
+                    "常用模板 ${tpl.id} 引用的账户不存在"
+                }
+            }
+        }
+        backup.themeMode?.let { mode ->
+            require(ThemeMode.entries.any { it.name == mode }) { "不支持的主题设置：$mode" }
         }
         val ordered = backup.tags.parentsFirst()
         currentCoroutineContext().ensureActive()

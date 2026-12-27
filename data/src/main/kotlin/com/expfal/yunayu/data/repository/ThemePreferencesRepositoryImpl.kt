@@ -16,7 +16,7 @@ private val Context.themePrefsDataStore by preferencesDataStore(name = "theme_pr
 
 @Singleton
 class ThemePreferencesRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : ThemePreferencesRepository {
 
     override fun observeThemeMode(): Flow<ThemeMode> =

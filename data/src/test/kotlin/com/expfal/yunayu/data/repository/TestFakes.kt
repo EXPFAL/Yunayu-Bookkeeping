@@ -276,6 +276,17 @@ class FakeTransactionDao : TransactionDao {
         return categoryExpenseRows
     }
 
+    override suspend fun getIncomeByCategory(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<TransactionDao.CategoryExpenseRow> = emptyList()
+
+    override suspend fun updateTagIdNullable(ids: List<Long>, tagId: Long?) = Unit
+
+    override suspend fun updateAccountId(ids: List<Long>, accountId: Long?) = Unit
+
+    override suspend fun deleteByIds(ids: List<Long>) = Unit
+
     override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
 
     override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
@@ -459,18 +470,6 @@ class FakeTransferDao : TransferDao {
     }
 
     override fun observeNetByAccount(): Flow<List<TransferDao.TransferNetRow>> = netByAccountFlow
-}
-
-/** [TagMergeExecutor] 手写 fake：记录 merge 调用，可配置异常。 */
-class FakeTagMergeExecutor : TagMergeExecutor {
-
-    val mergeCalls = mutableListOf<Pair<Long, Long>>()
-    var mergeError: Throwable? = null
-
-    override suspend fun merge(keepTagId: Long, dropTagId: Long) {
-        mergeError?.let { throw it }
-        mergeCalls += keepTagId to dropTagId
-    }
 }
 
 /** 一次 [TransactionDao.observeFiltered]（无标签）调用的入参快照。 */

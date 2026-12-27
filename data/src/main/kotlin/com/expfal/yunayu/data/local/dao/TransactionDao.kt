@@ -202,6 +202,19 @@ interface TransactionDao {
         endExclusiveMs: Long,
     ): List<CategoryExpenseRow>
 
+    /** 单次查询时间窗内收入按标签分组（未分类归入 null），按金额降序。 */
+    @Query(
+        "SELECT t.tag_id AS tag_id, tag.name AS tag_name, SUM(t.amount_cents) AS cents " +
+            "FROM transactions t LEFT JOIN tags tag ON tag.id = t.tag_id " +
+            "WHERE t.type = 'INCOME' " +
+            "AND t.occurred_at >= :startInclusiveMs AND t.occurred_at < :endExclusiveMs " +
+            "GROUP BY t.tag_id ORDER BY cents DESC",
+    )
+    suspend fun getIncomeByCategory(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<CategoryExpenseRow>
+
     /** 统计时间窗内未分类交易笔数（`tag_id IS NULL`）。 */
     @Query(
         "SELECT COUNT(*) FROM transactions " +
@@ -391,6 +404,36 @@ interface TransactionDao {
     /** 把一组源标签下的交易批量迁移到目标标签（参数绑定），返回受影响行数。 */
     @Query("UPDATE transactions SET tag_id = :targetTagId WHERE tag_id IN (:sourceTagIds)")
     suspend fun updateTagIdByTagIds(sourceTagIds: List<Long>, targetTagId: Long): Int
+
+    /** 把一组交易批量挂到指定标签（支持设为 null 未分类）。 */
+    @Query("UPDATE transactions SET tag_id = :tagId WHERE id IN (:ids)")
+    suspend fun updateTagIdNullable(ids: List<Long>, tagId: Long?)
+
+    /** 分批单事务批量修改标签，规避 SQLite 999 绑定参数上限。 */
+    @Transaction
+    suspend fun updateTagIdChunked(ids: List<Long>, tagId: Long?) {
+        ids.chunked(900).forEach { updateTagIdNullable(it, tagId) }
+    }
+
+    /** 把一组交易批量修改账户（支持设为 null 未指定账户）。 */
+    @Query("UPDATE transactions SET account_id = :accountId WHERE id IN (:ids)")
+    suspend fun updateAccountId(ids: List<Long>, accountId: Long?)
+
+    /** 分批单事务批量修改账户。 */
+    @Transaction
+    suspend fun updateAccountIdChunked(ids: List<Long>, accountId: Long?) {
+        ids.chunked(900).forEach { updateAccountId(it, accountId) }
+    }
+
+    /** 批量按主键删除一组交易。 */
+    @Query("DELETE FROM transactions WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    /** 分批单事务批量删除交易。 */
+    @Transaction
+    suspend fun deleteByIdsChunked(ids: List<Long>) {
+        ids.chunked(900).forEach { deleteByIds(it) }
+    }
 
     /** 一次性获取挂在一组标签下的交易的 `occurred_at` 列表（供合并前报告标脏）。 */
     @Query("SELECT occurred_at FROM transactions WHERE tag_id IN (:tagIds)")

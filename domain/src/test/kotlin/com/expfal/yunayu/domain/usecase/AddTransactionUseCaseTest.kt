@@ -6,9 +6,6 @@ import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -23,19 +20,17 @@ class AddTransactionUseCaseTest {
     @Test
     fun `rejects nonpositive amounts before any write`() = runTest {
         val repository = FakeTransactionRepository()
-        val reports = FakeReportRepository()
-        val manual = AddTransactionUseCase(repository, reports)
+        val manual = AddTransactionUseCase(repository)
         for (amount in listOf(0L, -1L)) {
             assertTrue(runCatching { manual(amount, null) }.exceptionOrNull() is IllegalArgumentException)
         }
         assertTrue(repository.added.isEmpty())
-        assertTrue(reports.invalidateCalls.isEmpty())
     }
 
     @Test
     fun `creates expense transaction`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddTransactionUseCase(repository)
 
         useCase(amountCents = 1234L, tagId = 7L, occurredAt = 500L)
 
@@ -45,7 +40,7 @@ class AddTransactionUseCaseTest {
     @Test
     fun `creates income transaction when type specified`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddTransactionUseCase(repository)
 
         useCase(amountCents = 500L, tagId = null, occurredAt = 1L, type = TransactionType.INCOME)
 
@@ -55,7 +50,7 @@ class AddTransactionUseCaseTest {
     @Test
     fun `passes amountCents tagId accountId and occurredAt through`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddTransactionUseCase(repository)
 
         useCase(amountCents = 2500L, tagId = 3L, accountId = 9L, occurredAt = 900L)
 
@@ -70,7 +65,7 @@ class AddTransactionUseCaseTest {
     @Test
     fun `accountId defaults to null when omitted`() = runTest {
         val repository = FakeTransactionRepository()
-        val useCase = AddTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddTransactionUseCase(repository)
 
         useCase(amountCents = 2500L, tagId = 3L, occurredAt = 900L)
 
@@ -80,23 +75,12 @@ class AddTransactionUseCaseTest {
     @Test
     fun `delegates to repository exactly once and returns its result`() = runTest {
         val repository = FakeTransactionRepository().apply { nextId = 42L }
-        val useCase = AddTransactionUseCase(repository, FakeReportRepository())
+        val useCase = AddTransactionUseCase(repository)
 
         val id = useCase(amountCents = 100L, tagId = null, occurredAt = 1L)
 
         assertEquals(42L, id)
         assertEquals(1, repository.added.size)
-    }
-
-    @Test
-    fun `invalidates reports covering occurredAt after successful add`() = runTest {
-        val repository = FakeTransactionRepository().apply { nextId = 1L }
-        val reports = FakeReportRepository()
-        val useCase = AddTransactionUseCase(repository, reports)
-
-        useCase(amountCents = 100L, tagId = null, occurredAt = 1_700L)
-
-        assertEquals(listOf(1_700L), reports.invalidateCalls)
     }
 
     /** [TransactionRepository] 手写 fake：记录 add 入参，返回预置主键。 */
@@ -144,7 +128,7 @@ class AddTransactionUseCaseTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
-            type: com.expfal.yunayu.domain.model.TransactionType?,
+            type: TransactionType?,
             uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
@@ -165,19 +149,5 @@ class AddTransactionUseCaseTest {
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
 
         override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
-    }
-
-    private class FakeReportRepository : ReportRepository {
-        val invalidateCalls = mutableListOf<Long>()
-
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidateCalls += epochMillis
-        }
     }
 }

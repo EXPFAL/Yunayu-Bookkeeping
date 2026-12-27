@@ -4,10 +4,8 @@ import com.expfal.yunayu.domain.model.AccountFilter
 import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -20,44 +18,23 @@ import org.junit.jupiter.api.Test
 class DeleteTransactionUseCaseTest {
 
     @Test
-    fun `deletes transaction then invalidates covering reports`() = runTest {
+    fun `deletes transaction by id`() = runTest {
         val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository()
-        val useCase = DeleteTransactionUseCase(txRepo, reportRepo)
+        val useCase = DeleteTransactionUseCase(txRepo)
 
-        useCase(42L, 900L)
+        useCase(42L)
 
         assertEquals(listOf(42L), txRepo.deletedIds)
-        assertEquals(listOf(900L), reportRepo.invalidatedEpochMillis)
     }
 
     @Test
-    fun `rethrows delete failure and skips invalidation`() = runTest {
+    fun `rethrows delete failure`() = runTest {
         val txRepo = FakeTransactionRepository().apply { deleteError = IllegalStateException("db down") }
-        val reportRepo = FakeReportRepository()
-        val useCase = DeleteTransactionUseCase(txRepo, reportRepo)
+        val useCase = DeleteTransactionUseCase(txRepo)
 
-        var caught: Throwable? = null
-        try {
-            useCase(42L, 900L)
-        } catch (e: Throwable) {
-            caught = e
-        }
+        val caught = runCatching { useCase(42L) }.exceptionOrNull()
 
         assertTrue(caught is IllegalStateException)
-        assertTrue(reportRepo.invalidatedEpochMillis.isEmpty())
-    }
-
-    @Test
-    fun `swallows invalidation failure and still completes`() = runTest {
-        val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository().apply { invalidateError = RuntimeException("update failed") }
-        val useCase = DeleteTransactionUseCase(txRepo, reportRepo)
-
-        useCase(42L, 900L)
-
-        assertEquals(listOf(42L), txRepo.deletedIds)
-        assertEquals(listOf(900L), reportRepo.invalidatedEpochMillis)
     }
 
     /** [TransactionRepository] 手写 fake：记录删除 id，可配置删除异常。 */
@@ -101,7 +78,7 @@ class DeleteTransactionUseCaseTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
-            type: com.expfal.yunayu.domain.model.TransactionType?,
+            type: TransactionType?,
             uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
@@ -122,23 +99,5 @@ class DeleteTransactionUseCaseTest {
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
 
         override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
-    }
-
-    /** [ReportRepository] 手写 fake：记录标脏入参，可配置标脏异常。 */
-    private class FakeReportRepository : ReportRepository {
-
-        val invalidatedEpochMillis = mutableListOf<Long>()
-        var invalidateError: Throwable? = null
-
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidatedEpochMillis += epochMillis
-            invalidateError?.let { throw it }
-        }
     }
 }

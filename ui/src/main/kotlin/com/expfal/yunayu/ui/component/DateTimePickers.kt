@@ -193,6 +193,124 @@ fun DateTimePickerFlow(
 }
 
 /**
+ * 单日期选择底部弹层：复用 [YunayuCalendarCard]，用于订阅起始日 / 已记至等纯日期表单字段。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun YunayuDateSheet(
+    title: String,
+    initialDate: LocalDate,
+    allowClear: Boolean = false,
+    onConfirm: (LocalDate) -> Unit,
+    onClear: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var displayedMonth by remember(initialDate) { mutableStateOf(YearMonth.from(initialDate)) }
+    var selectedDate by remember(initialDate) { mutableStateOf(initialDate) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { SheetDragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = "${selectedDate.year}-${"%02d".format(selectedDate.monthValue)}-" +
+                            "%02d".format(selectedDate.dayOfMonth),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                QuickDatePill(label = "今天") {
+                    val today = LocalDate.now()
+                    selectedDate = today
+                    displayedMonth = YearMonth.from(today)
+                }
+            }
+
+            YunayuCalendarCard(
+                displayedMonth = displayedMonth,
+                selectedDate = selectedDate,
+                rangeStart = null,
+                rangeEnd = null,
+                onPrevMonth = { displayedMonth = displayedMonth.minusMonths(1) },
+                onNextMonth = { displayedMonth = displayedMonth.plusMonths(1) },
+                onSelectDate = { selectedDate = it },
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (allowClear && onClear != null) {
+                    OutlinedButton(
+                        onClick = onClear,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                    ) {
+                        Text("清除", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                    ) {
+                        Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Button(
+                    onClick = { onConfirm(selectedDate) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(48.dp),
+                ) {
+                    Text("确定", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+/**
  * 日期范围选择底部弹层：复用 [YunayuCalendarCard]，点选起止日并以淡樱粉高亮区间。
  */
 @OptIn(ExperimentalMaterial3Api::class)

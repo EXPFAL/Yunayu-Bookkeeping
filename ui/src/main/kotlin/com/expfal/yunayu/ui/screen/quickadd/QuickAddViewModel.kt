@@ -17,8 +17,10 @@ import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.util.appendAmountDigit
+import com.expfal.yunayu.ui.util.appendAmountOperator
 import com.expfal.yunayu.ui.util.centsToAmountText
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.evaluateAmountExpression
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -54,6 +56,8 @@ data class QuickAddUiState(
     val transferNote: String = "",
     val transferError: String? = null,
     val manualNote: String = "",
+    /** 选填的发生时间戳（null 表示「此刻」，落库时现取当前时间）。 */
+    val occurredAt: Long? = null,
     val templates: List<QuickAddTemplate> = emptyList(),
 )
 
@@ -251,6 +255,25 @@ class QuickAddViewModel @Inject constructor(
         _uiState.update { it.copy(amountText = "") }
     }
 
+    /** 追加 `+` / `-` / `×` / `÷` 运算符。 */
+    fun onOperator(operator: Char) {
+        if (_uiState.value.saving) return
+        _uiState.update { state -> state.copy(amountText = appendAmountOperator(state.amountText, operator)) }
+    }
+
+    /** 将当前表达式求值为普通金额文本（对应 `=` 键）。 */
+    fun onEvaluate() {
+        if (_uiState.value.saving) return
+        val evaluated = evaluateAmountExpression(_uiState.value.amountText) ?: return
+        _uiState.update { it.copy(amountText = evaluated) }
+    }
+
+    /** 设置发生时间；传 `null` 恢复为「此刻」。 */
+    fun onOccurredAtChange(occurredAt: Long?) {
+        if (_uiState.value.saving) return
+        _uiState.update { it.copy(occurredAt = occurredAt) }
+    }
+
     fun applyTemplate(template: QuickAddTemplate) {
         if (_uiState.value.saving) return
         viewModelScope.launch {
@@ -297,7 +320,7 @@ class QuickAddViewModel @Inject constructor(
     fun saveCurrentAsTemplate() {
         val state = _uiState.value
         if (state.saving || state.transferMode) return
-        val amountCents = parseAmountToCents(state.amountText) ?: return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
         val name = state.manualNote.trim().ifEmpty {
             state.selectedTagId?.let { id ->
                 state.allTagsByRoot.values.flatten().firstOrNull { it.id == id }?.name
@@ -388,7 +411,7 @@ class QuickAddViewModel @Inject constructor(
     fun onSave() {
         val state = _uiState.value
         if (state.saving) return
-        val amountCents = parseAmountToCents(state.amountText) ?: return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
         if (state.transferMode) {
             persistTransfer(amountCents)
             return
@@ -403,7 +426,7 @@ class QuickAddViewModel @Inject constructor(
     /** 确认大额必要支出后落库。 */
     fun onConfirmNecessary() {
         if (_uiState.value.saving) return
-        val amountCents = parseAmountToCents(_uiState.value.amountText) ?: return
+        val amountCents = resolvedAmountCents(_uiState.value.amountText) ?: return
         persist(amountCents)
     }
 
@@ -439,7 +462,7 @@ class QuickAddViewModel @Inject constructor(
                 addTransactionUseCase(
                     amountCents = amountCents,
                     tagId = _uiState.value.selectedTagId,
-                    occurredAt = System.currentTimeMillis(),
+                    occurredAt = _uiState.value.occurredAt ?: System.currentTimeMillis(),
                     type = type,
                     accountId = selectedAccountId,
                     note = note,
@@ -455,6 +478,7 @@ class QuickAddViewModel @Inject constructor(
                         saveFailed = false,
                         confirmRequested = false,
                         manualNote = "",
+                        occurredAt = null,
                     )
                 }
                 rememberLastUsedAccount(selectedAccountId)
@@ -495,6 +519,7 @@ class QuickAddViewModel @Inject constructor(
                     toAccountId = toAccountId,
                     amountCents = amountCents,
                     note = note,
+                    occurredAt = state.occurredAt ?: System.currentTimeMillis(),
                 )
             }.onSuccess {
                 _events.tryEmit(QuickAddEvent.Saved(weekRemainingCents = currentWeekRemainingCents()))
@@ -509,6 +534,7 @@ class QuickAddViewModel @Inject constructor(
                         saving = false,
                         saveFailed = false,
                         confirmRequested = false,
+                        occurredAt = null,
                     )
                 }
             }.onFailure { throwable ->

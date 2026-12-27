@@ -132,6 +132,8 @@ fun EditTransferScreen(
                         onDigit = viewModel::onDigit,
                         onDelete = viewModel::onDelete,
                         onClear = viewModel::onClear,
+                        onOperator = viewModel::onOperator,
+                        onEvaluate = viewModel::onEvaluate,
                         onSave = viewModel::onSave,
                     ) {
                         Spacer(Modifier.height(4.dp))

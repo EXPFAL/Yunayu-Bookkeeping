@@ -1,5 +1,6 @@
 package com.expfal.yunayu.data.di
 
+import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.stats.LoadPeriodStatsUseCase
 import dagger.Module
@@ -15,5 +16,6 @@ object ReportModule {
     @Provides
     fun provideLoadPeriodStatsUseCase(
         transactionRepository: TransactionRepository,
-    ): LoadPeriodStatsUseCase = LoadPeriodStatsUseCase(transactionRepository)
+        tagRepository: TagRepository,
+    ): LoadPeriodStatsUseCase = LoadPeriodStatsUseCase(transactionRepository, tagRepository)
 }

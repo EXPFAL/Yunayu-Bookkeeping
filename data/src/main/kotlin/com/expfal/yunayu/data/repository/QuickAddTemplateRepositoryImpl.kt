@@ -47,6 +47,12 @@ internal fun MutablePreferences.deleteQuickAddTemplate(id: Long) {
     this[KEY_TEMPLATES] = encodeQuickAddTemplates(remaining)
 }
 
+internal fun MutablePreferences.replaceAllQuickAddTemplates(templates: List<QuickAddTemplate>) {
+    this[KEY_TEMPLATES] = encodeQuickAddTemplates(templates)
+    val nextId = (templates.maxOfOrNull { it.id } ?: 0L) + 1L
+    this[KEY_NEXT_ID] = nextId
+}
+
 internal fun encodeQuickAddTemplates(templates: List<QuickAddTemplate>): String {
     val array = JSONArray()
     templates.forEach { template ->
@@ -94,7 +100,7 @@ private fun JSONObject.optLongOrNull(key: String): Long? =
 
 @Singleton
 class QuickAddTemplateRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : QuickAddTemplateRepository {
 
     override fun observeAll(): Flow<List<QuickAddTemplate>> =
@@ -111,6 +117,12 @@ class QuickAddTemplateRepositoryImpl @Inject constructor(
     override suspend fun delete(id: Long) {
         context.quickAddTemplateDataStore.edit { prefs ->
             prefs.deleteQuickAddTemplate(id)
+        }
+    }
+
+    override suspend fun replaceAll(templates: List<QuickAddTemplate>) {
+        context.quickAddTemplateDataStore.edit { prefs ->
+            prefs.replaceAllQuickAddTemplates(templates)
         }
     }
 }

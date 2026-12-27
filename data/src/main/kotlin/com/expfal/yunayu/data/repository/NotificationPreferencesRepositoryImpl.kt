@@ -15,7 +15,7 @@ private val Context.notificationPrefsDataStore by preferencesDataStore(name = "n
 
 @Singleton
 class NotificationPreferencesRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : NotificationPreferencesRepository {
 
     override suspend fun wasSubscriptionReminderSent(reminderKey: String): Boolean =

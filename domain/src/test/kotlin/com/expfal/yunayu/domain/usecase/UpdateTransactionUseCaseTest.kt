@@ -6,9 +6,6 @@ import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -21,75 +18,42 @@ import org.junit.jupiter.api.Test
 class UpdateTransactionUseCaseTest {
 
     @Test
-    fun `updates transaction then invalidates covering reports`() = runTest {
-        val txRepo = FakeTransactionRepository().apply {
-            existingById[42L] = transaction(id = 42L, occurredAt = 900L)
-        }
-        val reportRepo = FakeReportRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
+    fun `updates transaction via repository`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val useCase = UpdateTransactionUseCase(txRepo)
         val transaction = transaction(id = 42L, occurredAt = 900L)
 
         useCase(transaction)
 
         assertEquals(listOf(transaction), txRepo.updated)
-        assertEquals(listOf(900L), reportRepo.invalidatedEpochMillis)
-    }
-
-    @Test
-    fun `invalidates both old and new occurredAt when time changes`() = runTest {
-        val txRepo = FakeTransactionRepository().apply {
-            existingById[42L] = transaction(id = 42L, occurredAt = 100L)
-        }
-        val reportRepo = FakeReportRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
-        val updated = transaction(id = 42L, occurredAt = 200L)
-
-        useCase(updated)
-
-        assertEquals(listOf(updated), txRepo.updated)
-        assertEquals(setOf(100L, 200L), reportRepo.invalidatedEpochMillis.toSet())
     }
 
     @Test
     fun `rejects zero id without touching repository`() = runTest {
         val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
+        val useCase = UpdateTransactionUseCase(txRepo)
 
-        var caught: Throwable? = null
-        try {
-            useCase(transaction(id = 0L))
-        } catch (e: Throwable) {
-            caught = e
-        }
+        val caught = runCatching { useCase(transaction(id = 0L)) }.exceptionOrNull()
 
         assertTrue(caught is IllegalArgumentException)
         assertTrue(txRepo.updated.isEmpty())
-        assertTrue(reportRepo.invalidatedEpochMillis.isEmpty())
     }
 
     @Test
     fun `rejects non-positive amount without touching repository`() = runTest {
         val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
+        val useCase = UpdateTransactionUseCase(txRepo)
 
-        var caught: Throwable? = null
-        try {
-            useCase(transaction(id = 42L, amountCents = 0L))
-        } catch (e: Throwable) {
-            caught = e
-        }
+        val caught = runCatching { useCase(transaction(id = 42L, amountCents = 0L)) }.exceptionOrNull()
 
         assertTrue(caught is IllegalArgumentException)
         assertTrue(txRepo.updated.isEmpty())
-        assertTrue(reportRepo.invalidatedEpochMillis.isEmpty())
     }
 
     @Test
     fun `accepts both known transaction types`() = runTest {
         val txRepo = FakeTransactionRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, FakeReportRepository())
+        val useCase = UpdateTransactionUseCase(txRepo)
 
         useCase(transaction(id = 1L, type = TransactionType.EXPENSE))
         useCase(transaction(id = 2L, type = TransactionType.INCOME))
@@ -98,33 +62,13 @@ class UpdateTransactionUseCaseTest {
     }
 
     @Test
-    fun `rethrows update failure and skips invalidation`() = runTest {
+    fun `rethrows update failure`() = runTest {
         val txRepo = FakeTransactionRepository().apply { updateError = IllegalStateException("db down") }
-        val reportRepo = FakeReportRepository()
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
+        val useCase = UpdateTransactionUseCase(txRepo)
 
-        var caught: Throwable? = null
-        try {
-            useCase(transaction(id = 42L))
-        } catch (e: Throwable) {
-            caught = e
-        }
+        val caught = runCatching { useCase(transaction(id = 42L)) }.exceptionOrNull()
 
         assertTrue(caught is IllegalStateException)
-        assertTrue(reportRepo.invalidatedEpochMillis.isEmpty())
-    }
-
-    @Test
-    fun `swallows invalidation failure and still completes`() = runTest {
-        val txRepo = FakeTransactionRepository()
-        val reportRepo = FakeReportRepository().apply { invalidateError = RuntimeException("update failed") }
-        val useCase = UpdateTransactionUseCase(txRepo, reportRepo)
-        val transaction = transaction(id = 42L, occurredAt = 900L)
-
-        useCase(transaction)
-
-        assertEquals(listOf(transaction), txRepo.updated)
-        assertEquals(listOf(900L), reportRepo.invalidatedEpochMillis)
     }
 
     private fun transaction(
@@ -146,14 +90,13 @@ class UpdateTransactionUseCaseTest {
     private class FakeTransactionRepository : TransactionRepository {
 
         val updated = mutableListOf<Transaction>()
-        val existingById = mutableMapOf<Long, Transaction>()
         var updateError: Throwable? = null
 
         override suspend fun add(transaction: Transaction): Long = 0L
 
         override suspend fun delete(transactionId: Long) = Unit
 
-        override suspend fun getById(id: Long): Transaction? = existingById[id]
+        override suspend fun getById(id: Long): Transaction? = null
 
         override suspend fun updateTransaction(transaction: Transaction) {
             updateError?.let { throw it }
@@ -188,7 +131,7 @@ class UpdateTransactionUseCaseTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
-            type: com.expfal.yunayu.domain.model.TransactionType?,
+            type: TransactionType?,
             uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
@@ -205,23 +148,5 @@ class UpdateTransactionUseCaseTest {
         override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
 
         override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
-    }
-
-    /** [ReportRepository] 手写 fake：记录标脏入参，可配置标脏异常。 */
-    private class FakeReportRepository : ReportRepository {
-
-        val invalidatedEpochMillis = mutableListOf<Long>()
-        var invalidateError: Throwable? = null
-
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) {
-            invalidatedEpochMillis += epochMillis
-            invalidateError?.let { throw it }
-        }
     }
 }

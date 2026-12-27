@@ -1,7 +1,10 @@
 package com.expfal.yunayu.ui.screen.budget
 
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
+import com.expfal.yunayu.domain.model.Subscription
+import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
+import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecentMonthExpense
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
@@ -185,6 +188,21 @@ class MonthlyBudgetViewModelTest {
         assertEquals("50", tiny.first().yuanText)
     }
 
+    @Test
+    fun `aggregates active subscriptions monthly amortized cost`() = runTest {
+        val subs = FakeSubscriptionRepository(
+            listOf(
+                Subscription(1L, "年度会员", 12_000L, SubscriptionBillingCycle.YEARLY, isActive = true),
+                Subscription(2L, "月度会员", 2_000L, SubscriptionBillingCycle.MONTHLY, isActive = true),
+                Subscription(3L, "暂停会员", 5_000L, SubscriptionBillingCycle.MONTHLY, isActive = false),
+            ),
+        )
+        val viewModel = TestMonthlyBudgetViewModel(FakeMonthlyBudgetRepository(), FakeMonthlyBudgetEngine(), subs)
+
+        assertEquals(2, viewModel.uiState.value.activeSubscriptionCount)
+        assertEquals(3_000L, viewModel.uiState.value.monthlySubscriptionCents)
+    }
+
     private fun snapshot(weeklyQuotaCents: Long = 0L) = MonthlyBudgetSnapshot(
         monthlyBudgetCents = 100_000L,
         spentCents = 50_000L,
@@ -238,10 +256,27 @@ class MonthlyBudgetViewModelTest {
     private class TestMonthlyBudgetViewModel(
         repository: MonthlyBudgetRepository,
         engine: MonthlyBudgetEngine,
-    ) : MonthlyBudgetViewModel(repository, engine) {
+        subscriptionRepository: SubscriptionRepository = FakeSubscriptionRepository(),
+    ) : MonthlyBudgetViewModel(repository, engine, subscriptionRepository) {
         override fun todayTicks(): Flow<Long> = flow {
             emit(System.currentTimeMillis())
             awaitCancellation()
         }
+    }
+
+    private class FakeSubscriptionRepository(
+        items: List<Subscription> = emptyList(),
+    ) : SubscriptionRepository {
+        private val flow = MutableStateFlow(items)
+        override fun observeAll(): Flow<List<Subscription>> = flow
+        override suspend fun getById(id: Long): Subscription? = flow.value.firstOrNull { it.id == id }
+        override suspend fun add(subscription: Subscription): Long = 0L
+        override suspend fun update(subscription: Subscription) = Unit
+        override suspend fun postCharge(
+            expected: Subscription,
+            dueAt: Long,
+            expense: com.expfal.yunayu.domain.model.Transaction,
+        ): Long? = null
+        override suspend fun delete(id: Long) = Unit
     }
 }

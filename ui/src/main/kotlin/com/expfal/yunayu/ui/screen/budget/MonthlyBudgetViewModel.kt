@@ -4,7 +4,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
+import com.expfal.yunayu.domain.model.monthlyAmortizedCents
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
+import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecentMonthExpense
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,6 +45,8 @@ data class MonthlyBudgetUiState(
     val snapshot: MonthlyBudgetSnapshot? = null,
     val recentExpenses: List<RecentMonthExpense> = emptyList(),
     val recommendations: List<BudgetRecommendation> = emptyList(),
+    val activeSubscriptionCount: Int = 0,
+    val monthlySubscriptionCents: Long = 0L,
     val saving: Boolean = false,
 )
 
@@ -64,6 +68,7 @@ sealed interface MonthlyBudgetEvent {
 open class MonthlyBudgetViewModel @Inject constructor(
     private val monthlyBudgetRepository: MonthlyBudgetRepository,
     private val monthlyBudgetEngine: MonthlyBudgetEngine,
+    private val subscriptionRepository: SubscriptionRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MonthlyBudgetUiState())
@@ -90,13 +95,22 @@ open class MonthlyBudgetViewModel @Inject constructor(
                     combine(
                         monthlyBudgetRepository.observeMonthlyBudgetCents(),
                         monthlyBudgetEngine.observeSnapshot(today),
-                    ) { budgetCents, snapshot ->
+                        subscriptionRepository.observeAll()
+                            .catch { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                                Log.w(TAG, "Failed to observe subscriptions in budget", throwable)
+                                emit(emptyList())
+                            },
+                    ) { budgetCents, snapshot, subscriptions ->
+                        val active = subscriptions.filter { it.isActive }
                         MonthlyBudgetUiState(
                             loading = false,
                             budgetCents = budgetCents,
                             snapshot = snapshot,
                             recentExpenses = recent,
                             recommendations = recommendations,
+                            activeSubscriptionCount = active.size,
+                            monthlySubscriptionCents = active.sumOf { it.monthlyAmortizedCents },
                         )
                     }
                 }

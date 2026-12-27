@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">云娅记账</string>
+    <string name="shortcut_quick_add_short">记一笔</string>
+    <string name="shortcut_quick_add_long">极速记一笔</string>
+    <string name="shortcut_stats_short">看统计</string>
+    <string name="shortcut_stats_long">查看本周统计</string>
+    <string name="widget_budget_name">本周还可花</string>
+    <string name="widget_budget_description">在桌面查看本周剩余预算与一键记一笔</string>
 </resources>

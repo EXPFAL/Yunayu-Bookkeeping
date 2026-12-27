@@ -6,4 +6,10 @@
     <color name="ic_launcher_background">#FFE2E3</color>
     <!-- SplashScreen 背景色：与图标边缘渐变色一致 -->
     <color name="splash_background">#FED1D0</color>
+    <!-- 桌面小组件浅色色板 -->
+    <color name="widget_card_bg">#FBF6F4</color>
+    <color name="widget_card_border">#EFE5E2</color>
+    <color name="widget_action_bg">#E27890</color>
+    <color name="widget_text_primary">#3D2E2B</color>
+    <color name="widget_text_muted">#8C7672</color>
 </resources>

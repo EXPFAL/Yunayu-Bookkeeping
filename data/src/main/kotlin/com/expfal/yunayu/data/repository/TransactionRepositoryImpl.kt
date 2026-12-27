@@ -85,6 +85,12 @@ class TransactionRepositoryImpl @Inject constructor(
     ): List<CategoryExpense> = transactionDao.getExpenseByCategory(startInclusiveMs, endExclusiveMs)
         .map { CategoryExpense(tagName = it.tagName, cents = it.cents, tagId = it.tagId) }
 
+    override suspend fun getIncomeByCategory(
+        startInclusiveMs: Long,
+        endExclusiveMs: Long,
+    ): List<CategoryExpense> = transactionDao.getIncomeByCategory(startInclusiveMs, endExclusiveMs)
+        .map { CategoryExpense(tagName = it.tagName, cents = it.cents, tagId = it.tagId) }
+
     override suspend fun countUncategorizedBetween(
         startInclusiveMs: Long,
         endExclusiveMs: Long,
@@ -206,6 +212,21 @@ class TransactionRepositoryImpl @Inject constructor(
     override suspend fun assignTags(assignments: Map<Long, List<Long>>) {
         if (assignments.isEmpty()) return
         transactionDao.applyTagAssignments(assignments)
+    }
+
+    override suspend fun updateTagForIds(transactionIds: List<Long>, tagId: Long?) {
+        if (transactionIds.isEmpty()) return
+        transactionDao.updateTagIdChunked(transactionIds.distinct(), tagId)
+    }
+
+    override suspend fun updateAccountForIds(transactionIds: List<Long>, accountId: Long?) {
+        if (transactionIds.isEmpty()) return
+        transactionDao.updateAccountIdChunked(transactionIds.distinct(), accountId)
+    }
+
+    override suspend fun deleteByIds(transactionIds: List<Long>) {
+        if (transactionIds.isEmpty()) return
+        transactionDao.deleteByIdsChunked(transactionIds.distinct())
     }
 
     override suspend fun getOccurredAtsByTagIds(tagIds: List<Long>): List<Long> =

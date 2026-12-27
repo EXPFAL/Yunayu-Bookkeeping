@@ -16,16 +16,22 @@ import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.data.local.entity.TransferEntity
 import com.expfal.yunayu.domain.backup.BackupPreferenceChanges
 import com.expfal.yunayu.domain.model.BackupAccount
+import com.expfal.yunayu.domain.model.BackupQuickAddTemplate
 import com.expfal.yunayu.domain.model.BackupReport
 import com.expfal.yunayu.domain.model.BackupSubscription
 import com.expfal.yunayu.domain.model.BackupTag
 import com.expfal.yunayu.domain.model.BackupTransaction
 import com.expfal.yunayu.domain.model.BackupTransfer
 import com.expfal.yunayu.domain.model.LedgerBackup
+import com.expfal.yunayu.domain.model.QuickAddTemplate
+import com.expfal.yunayu.domain.model.ThemeMode
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.BackupRepository
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.repository.NotificationPreferencesRepository
+import com.expfal.yunayu.domain.repository.QuickAddTemplateRepository
+import com.expfal.yunayu.domain.repository.ThemePreferencesRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -36,7 +42,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** [BackupRepository]：Room 全表快照 + DataStore 偏好（不含 API Key）。 */
+/** [BackupRepository]：Room 全表快照 + DataStore 偏好（含常用记账模板与主题偏好）。 */
 @Singleton
 class BackupRepositoryImpl @Inject constructor(
     private val database: YunayuDatabase,
@@ -49,6 +55,8 @@ class BackupRepositoryImpl @Inject constructor(
     private val monthlyBudgetRepository: MonthlyBudgetRepository,
     private val accountRepository: AccountRepository,
     private val notificationPreferencesRepository: NotificationPreferencesRepository,
+    private val quickAddTemplateRepository: QuickAddTemplateRepository,
+    private val themePreferencesRepository: ThemePreferencesRepository,
 ) : BackupRepository {
 
     private val backupMutex = Mutex()
@@ -57,6 +65,8 @@ class BackupRepositoryImpl @Inject constructor(
         val budget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
         val accountId = accountRepository.observeLastUsedAccountId().first()
         val keys = notificationPreferencesRepository.getSubscriptionReminderKeys()
+        val templates = quickAddTemplateRepository.observeAll().first().map { it.toBackup() }
+        val themeMode = themePreferencesRepository.observeThemeMode().first().name
         // 同一事务读取各表，避免并发记账产生跨快照的外键引用。
         database.withTransaction {
             LedgerBackup(
@@ -71,6 +81,8 @@ class BackupRepositoryImpl @Inject constructor(
                 monthlyBudgetCents = budget,
                 lastUsedAccountId = accountId,
                 subscriptionReminderKeys = keys,
+                quickAddTemplates = templates,
+                themeMode = themeMode,
             )
         }
     }
@@ -79,16 +91,49 @@ class BackupRepositoryImpl @Inject constructor(
         val budget = monthlyBudgetRepository.observeMonthlyBudgetCents().first()
         val accountId = accountRepository.observeLastUsedAccountId().first()
         val keys = notificationPreferencesRepository.getSubscriptionReminderKeys()
+        val currentTemplates = quickAddTemplateRepository.observeAll().first()
+        val currentTheme = themePreferencesRepository.observeThemeMode().first()
+        val restoredTemplates = backup.quickAddTemplates.mapNotNull { it.toDomainOrNull() }
+        val restoredTheme = backup.themeMode?.let { name ->
+            ThemeMode.entries.firstOrNull { it.name == name }
+        }
         BackupPreferenceChanges.applyAndCommit {
             set(budget, backup.monthlyBudgetCents, monthlyBudgetRepository::saveMonthlyBudgetCents)
             set(accountId, backup.lastUsedAccountId, accountRepository::saveLastUsedAccountId)
             set(keys, backup.subscriptionReminderKeys, notificationPreferencesRepository::replaceSubscriptionReminderKeys)
+            set(currentTemplates, restoredTemplates, quickAddTemplateRepository::replaceAll)
+            if (restoredTheme != null) {
+                set(currentTheme, restoredTheme, themePreferencesRepository::setThemeMode)
+            }
             currentCoroutineContext().ensureActive()
             // 一旦开始提交，必须等到 Room 明确返回，避免提交后收到取消而误回滚偏好。
             withContext(NonCancellable) {
                 database.withTransaction { replaceTables(backup) }
             }
         }
+    }
+
+    private fun QuickAddTemplate.toBackup() = BackupQuickAddTemplate(
+        id = id,
+        name = name,
+        amountCents = amountCents,
+        type = type.name,
+        tagId = tagId,
+        accountId = accountId,
+        note = note,
+    )
+
+    private fun BackupQuickAddTemplate.toDomainOrNull(): QuickAddTemplate? {
+        val txType = TransactionType.entries.firstOrNull { it.name == type } ?: return null
+        return QuickAddTemplate(
+            id = id,
+            name = name,
+            amountCents = amountCents,
+            type = txType,
+            tagId = tagId,
+            accountId = accountId,
+            note = note,
+        )
     }
 
     private suspend fun replaceTables(backup: LedgerBackup) {

@@ -52,7 +52,7 @@ class AccountRepositoryImpl @Inject constructor(
     private val accountDao: AccountDao,
     private val transactionDao: TransactionDao,
     private val transferDao: TransferDao,
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : AccountManagementRepository {
 
     override fun observeAccounts(): Flow<List<Account>> =

@@ -128,6 +128,25 @@ class QuickAddTemplateRepositoryImplTest {
         assertTrue(decodeQuickAddTemplates("{not valid json").isEmpty())
     }
 
+    @Test
+    fun `replaceAll overwrites templates and advances next id`() = runTest {
+        val dataStore = newDataStore(backgroundScope, "replace.preferences_pb")
+        var nextId = 0L
+        dataStore.edit { prefs ->
+            prefs.replaceAllQuickAddTemplates(
+                listOf(
+                    QuickAddTemplate(5L, "午餐", 1500L, TransactionType.EXPENSE, 2L, 1L, "食堂"),
+                ),
+            )
+            nextId = prefs.upsertQuickAddTemplate(
+                QuickAddTemplate(0L, "奶茶", 1200L, TransactionType.EXPENSE, null, null, ""),
+            )
+        }
+        val loaded = dataStore.data.map { it.readQuickAddTemplates() }.first()
+        assertEquals(6L, nextId)
+        assertEquals(listOf(5L, 6L), loaded.map { it.id })
+    }
+
     private fun newDataStore(scope: CoroutineScope, fileName: String) = PreferenceDataStoreFactory.create(
         scope = scope,
         produceFile = { File(tempDir, fileName) },

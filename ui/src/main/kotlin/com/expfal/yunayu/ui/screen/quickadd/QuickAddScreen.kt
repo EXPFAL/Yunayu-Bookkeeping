@@ -27,7 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,7 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,11 +66,14 @@ import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.AmountExpressionDisplay
+import com.expfal.yunayu.ui.component.DateTimePickerFlow
 import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.component.categoryColorFor
 import com.expfal.yunayu.ui.util.formatCents
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.formatTime
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import com.expfal.yunayu.ui.util.tagDisplayName
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
@@ -86,6 +91,7 @@ fun QuickAddScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showTagPicker by remember { mutableStateOf(false) }
+    var showDateTimePicker by remember { mutableStateOf(false) }
 
     val resetDone = remember { mutableStateOf(false) }
     if (!resetDone.value) {
@@ -139,8 +145,9 @@ fun QuickAddScreen(
         },
     ) { innerPadding ->
         val showPad = !WindowInsets.isImeVisible
+        val resolvedCents = resolvedAmountCents(uiState.amountText)
         val canSave = !uiState.saving &&
-            parseAmountToCents(uiState.amountText) != null &&
+            resolvedCents != null &&
             (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null))
 
         Column(
@@ -159,8 +166,7 @@ fun QuickAddScreen(
                     .padding(horizontal = 20.dp),
             ) {
                 Spacer(Modifier.height(4.dp))
-                // 右对齐小米计算器风金额区
-                AmountHeader(amountText = uiState.amountText)
+                AmountExpressionDisplay(amountText = uiState.amountText)
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(12.dp))
@@ -171,11 +177,14 @@ fun QuickAddScreen(
                         fromAccountId = uiState.fromAccountId,
                         toAccountId = uiState.toAccountId,
                         note = uiState.transferNote,
+                        occurredAt = uiState.occurredAt,
                         error = uiState.transferError,
                         enabled = !uiState.saving,
                         onSelectFrom = viewModel::onSelectFromAccount,
                         onSelectTo = viewModel::onSelectToAccount,
                         onNoteChange = viewModel::onTransferNoteChange,
+                        onTimeClick = { showDateTimePicker = true },
+                        onResetTime = { viewModel.onOccurredAtChange(null) },
                     )
                 } else {
                     CategoryQuickRow(
@@ -204,9 +213,16 @@ fun QuickAddScreen(
                         enabled = !uiState.saving,
                     )
                     Spacer(Modifier.height(10.dp))
+                    QuickAddTimePill(
+                        occurredAt = uiState.occurredAt,
+                        enabled = !uiState.saving,
+                        onClick = { showDateTimePicker = true },
+                        onReset = { viewModel.onOccurredAtChange(null) },
+                    )
+                    Spacer(Modifier.height(10.dp))
                     TemplateStrip(
                         templates = uiState.templates,
-                        canSaveTemplate = parseAmountToCents(uiState.amountText) != null,
+                        canSaveTemplate = resolvedCents != null,
                         onApply = viewModel::applyTemplate,
                         onDelete = viewModel::deleteTemplate,
                         onSaveCurrent = viewModel::saveCurrentAsTemplate,
@@ -225,18 +241,36 @@ fun QuickAddScreen(
                         onDigit = viewModel::onDigit,
                         onDelete = viewModel::onDelete,
                         onClear = viewModel::onClear,
+                        onOperator = viewModel::onOperator,
+                        onEvaluate = viewModel::onEvaluate,
                         onSave = viewModel::onSave,
                         saveEnabled = canSave,
                         saving = uiState.saving,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                     )
                 }
+            } else {
+                Button(
+                    onClick = viewModel::onSave,
+                    enabled = canSave,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .height(48.dp),
+                ) {
+                    Text(if (uiState.saving) "保存中…" else "保存", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 
     if (uiState.confirmRequested) {
-        val cents = parseAmountToCents(uiState.amountText) ?: 0L
+        val cents = resolvedAmountCents(uiState.amountText) ?: 0L
         AlertDialog(
             onDismissRequest = viewModel::onDismissConfirm,
             title = { Text("确认这笔大额记录") },
@@ -274,6 +308,17 @@ fun QuickAddScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showDateTimePicker) {
+        DateTimePickerFlow(
+            initialMillis = uiState.occurredAt ?: System.currentTimeMillis(),
+            onConfirm = { millis ->
+                viewModel.onOccurredAtChange(millis)
+                showDateTimePicker = false
+            },
+            onDismiss = { showDateTimePicker = false },
+        )
     }
 }
 
@@ -320,28 +365,52 @@ private fun TypePillTab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AmountHeader(amountText: String) {
-    val cents = parseAmountToCents(amountText)
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.End,
+private fun QuickAddTimePill(
+    occurredAt: Long?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val isCustom = occurredAt != null
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (isCustom) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
-        Text(
-            text = if (amountText.isEmpty()) "0" else amountText,
-            style = MaterialTheme.typography.displayLarge,
-            color = if (amountText.isEmpty()) {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            textAlign = TextAlign.End,
-            maxLines = 1,
-        )
-        Text(
-            text = if (cents != null) "¥ ${formatCents(cents)}" else "输入金额",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.DateRange,
+                contentDescription = null,
+                tint = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (occurredAt != null) "${formatTime(occurredAt)} ›" else "此刻 ›",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isCustom) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            if (isCustom) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "恢复此刻",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clickable(enabled = enabled, onClick = onReset),
+                )
+            }
+        }
     }
 }
 
@@ -495,11 +564,14 @@ private fun TransferFields(
     fromAccountId: Long?,
     toAccountId: Long?,
     note: String,
+    occurredAt: Long?,
     error: String?,
     enabled: Boolean,
     onSelectFrom: (Long) -> Unit,
     onSelectTo: (Long) -> Unit,
     onNoteChange: (String) -> Unit,
+    onTimeClick: () -> Unit,
+    onResetTime: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("转出账户", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -507,6 +579,12 @@ private fun TransferFields(
         Text("转入账户", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TransferAccountRow(accounts, toAccountId, onSelectTo)
         LedgerNoteField(note = note, onNoteChange = onNoteChange, enabled = enabled)
+        QuickAddTimePill(
+            occurredAt = occurredAt,
+            enabled = enabled,
+            onClick = onTimeClick,
+            onReset = onResetTime,
+        )
         error?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面小组件深色色板 -->
+    <color name="widget_card_bg">#251E22</color>
+    <color name="widget_card_border">#372C32</color>
+    <color name="widget_action_bg">#F090A6</color>
+    <color name="widget_text_primary">#F5E9E6</color>
+    <color name="widget_text_muted">#B8A29E</color>
+</resources>

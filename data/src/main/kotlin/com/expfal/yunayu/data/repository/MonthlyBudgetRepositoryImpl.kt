@@ -20,7 +20,7 @@ internal val MONTHLY_BUDGET_CENTS_KEY = longPreferencesKey("monthly_budget_cents
 /** [MonthlyBudgetRepository] 的 DataStore 实现，额度以「分」持久化。 */
 @Singleton
 class MonthlyBudgetRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : MonthlyBudgetRepository {
 
     override fun observeMonthlyBudgetCents(): Flow<Long> =

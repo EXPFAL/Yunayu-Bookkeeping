@@ -1098,3 +1098,71 @@ interface SemesterBudgetEngine {
   - 重绘首页（顶栏 `Yunayu`、纯白 Hero 卡、按天分组卡片、悬浮胶囊底栏、分组卡片侧栏并加载真实应用图标）、记一笔（4×4 圆形纯数字键盘 + 竖胶囊保存键）、统计、收支管理、订阅开支、账户管理、标签管理、备份与恢复、编辑交易/转账（复用 `NumberPad` + 软键盘保存按钮）及月度预算弹层。
   - `DateTimePickers.kt` 重做为单抽屉奶油底 `ModalBottomSheet`（`YunayuCalendarCard` 月历 + `rememberSnapFlingBehavior` 吸附式时/分滚轮 + 昨天/此刻快捷按钮），并导出 `YunayuDateRangeSheet` 供收支管理页自定义日期范围复用。
   - `TagManageScreen.kt` 拖拽手柄改用 `detectVerticalDragGestures` + `localToRoot` 全局 Y 坐标换算目标槽位，拖拽期间锁定 `LazyColumn` 滚动，加入触感反馈、行内跟手平移与边框浮起效果。
+
+---
+
+## 44. 2.1.0：记账轻计算、快捷选时、Glance 桌面小组件与 1.x 残留清理
+
+- **版本号**：`app/build.gradle.kts` 升级为 `versionCode = 9`、`versionName = "2.1.0"`。
+- **清理 1.x 离线报告残留与无入口标签合并死代码（保持 schema v11 不变）**：
+  - 保留 `ReportEntity`、`YunayuDatabase` `version = 11` 与 `BackupRepositoryImpl` 对历史 `reports` 表的备份/恢复读写（`ReportDao` 精简为 `getAll` / `insertAll` / `deleteAll`），保留 `CategoryShare` 与 `ReportPeriodType` 供实时统计复用。
+  - 删除无入口的离线报告引擎/模型/测试（`EnsureReportsUseCase`、`GenerateReportUseCase`、`LocalInsightBuilder`、`ReportRepository`、`ReportRepositoryImpl`、`PieChart`、`PieChartHitTest` 等）与标签合并死代码（`MergeTagsUseCase`、`MergeResult`、`TagMergeExecutor`、`RoomTagMergeExecutor`、`TagRepository.mergeTags`）。
+  - 热路径用例（`AddTransactionUseCase`、`DeleteTransactionUseCase`、`UpdateTransactionUseCase`）、`SubscriptionRepositoryImpl.postCharge` 与 `TagRepositoryImpl` 移除 `ReportRepository` 标脏写入。
+- **记账键盘轻计算回归**：
+  - `AmountInput.kt` 扩展两段四则运算 `AMOUNT_OPERATORS = setOf('+', '-', '×', '÷')`，内部使用 `BigDecimal` 计算并按 `HALF_UP` 四舍五入至「分」；支持末尾运算符替换与连算自动求值。
+  - `NumberPad.kt` 新增顶部 `+ - × ÷ =` 胶囊条（键高微调至 `54.dp`），接入 `QuickAddScreen`、`EditTransactionScreen`、`EditTransferScreen`。
+- **「记一笔」支持直接选时间 & 订阅表单日期统一**：
+  - `QuickAddViewModel` / `QuickAddScreen` 新增 `occurredAt: Long? = null`（「此刻」胶囊 + 恢复此刻清除按钮，复用 `DateTimePickerFlow`），支出/收入与转账共用，保存后自动重置。
+  - `DateTimePickers.kt` 新增 `YunayuDateSheet`，`SubscriptionManageScreen` 起始日 / 已记至替换手输文本框为统一月历抽屉。
+- **桌面小组件与系统快捷入口（零新增权限）**：
+  - 引入 `androidx.glance:glance-appwidget:1.1.1`，新增 `YunayuBudgetWidget`（`SizeMode.Responsive` 双尺寸、浅/深色 `ColorProvider`、直显「本周还可花 / 持有资金」与 `+ 记一笔` 胶囊）、`YunayuBudgetWidgetReceiver` 与 `YunayuWidgetUpdater`；`YunayuApplication` 观察预算快照与持有资金变化自动刷新小组件。
+  - 新增静态 `shortcuts.xml`（记一笔 / 看统计）与下拉快捷设置磁贴 `QuickAddTileService`（Android 14+ 使用 `PendingIntent` 重载调用 `startActivityAndCollapse`）。
+  - `HomeScreen` / `MainActivity` 支持 `ACTION_QUICK_ADD` / `EXTRA_OPEN_QUICK_ADD` 与 `ACTION_WEEKLY_REPORT` 深链，消费后清理 action/extra 防止配置变更重放。
+
+---
+
+## 45. 2.1.0（续）：统计深化、订阅预算联动、批量整理与本地自动备份
+
+- **版本归属**：与 §44–§47 一并统一以 `versionCode = 9`、`versionName = "2.1.0"` 发布。
+- **实时统计深化**：
+  - `TransactionDao` / `TransactionRepository` 新增 `getIncomeByCategory`（带默认空列表实现兼容测试 fake）。
+  - `LoadPeriodStatsUseCase` 放开 `ReportPeriodType.ANNUAL`（1–12 月趋势、年度 Top 5、按年天数计日均），新增 `RootCategoryShare` 大类聚合与 `incomeCategories`。
+  - `ReportScreen` / `ReportViewModel` 升级为「周 / 月 / 年」三段切换、年度月柱点击进入月度详情、「支出分类 / 收入来源」与「细项 / 大类」切换，并将精准下钻（`tagIds` / `typeFilter` / `uncategorizedOnly`）打通至 `HomeScreen` 与 `TransactionManageViewModel.applyWindowFilter`。
+- **预算与订阅联动**：
+  - `MonthlyBudgetViewModel` 注入 `SubscriptionRepository`，在 `combine` 中汇总生效订阅数与月均摊总额，`MonthlyBudgetSheet` 温和提示固定开支。
+- **收支管理批量多选**：
+  - `TransactionDao` 新增 `updateTagIdChunked`、`updateAccountIdChunked`、`deleteByIdsChunked`（每批 900 条避开 SQLite 999 参数上限），零构造变更接入 `TransactionRepositoryImpl`。
+  - `TransactionRow` 支持可选 `leading` 与 `onLongClick`；`TransactionManageScreen` / `TransactionManageViewModel` 支持「批量整理」入口与长按多选、全选、改分类、改账户与批量删除。
+- **备份补全与本地定时自动备份（零新增权限、零新依赖、schema 保持 v11）**：
+  - `LedgerBackup` / `LedgerBackupCodec` / `ImportBackupUseCase` 补全可选 `quickAddTemplates` 与 `themeMode` 字段，兼容老备份缺字段；`BackupRepositoryImpl` 在 `BackupPreferenceChanges.applyAndCommit` 中原子写入并支持失败回滚。
+  - 新增 `AutoBackupConfig`、`selectAutoBackupEntriesToDelete`（仅匹配 `yunayu-auto-backup-*.json` 滚动保留最近 5 份）、`AutoBackupPreferencesRepositoryImpl`、`SafAutoBackupWriter`（原生 `DocumentsContract`）、`AutoBackupWorker`（每周周期任务）、`AndroidAutoBackupController` 与 `AutoBackupModule`。
+  - `BackupScreen` / `BackupViewModel` 新增 `AutoBackupCard`，支持 `OpenDocumentTree` 选择目录并持久化权限、开关调度、立即备份一次、失效提示与解除绑定。
+
+---
+
+## 46. 工程质量与长期维护加固
+
+- **大文件拆分（零行为变更）**：
+  - `HomeScreen.kt` 拆分为 `HomeScreen.kt`（路由栈与脚手架骨架）、`HomeHeroSection.kt`（Hero 预算/资金主卡、备份与首用提示）与 `HomeChrome.kt`（悬浮胶囊底栏与分组侧栏抽屉）。
+  - `SubscriptionManageScreen.kt` 拆分为 `SubscriptionManageScreen.kt`（主屏调度）、`SubscriptionCards.kt`（总览卡与订阅项卡片）与 `SubscriptionFormDialog.kt`（添加/编辑表单弹层与日期卡片）。
+- **依赖升级与编译警告清理**：
+  - `composeBom` 由 `2024.08.00` 升级至 `2025.02.00`（Compose `1.7.8` / Material3 `1.3.1`）；本机 SDK 仅安装 `android-34`，暂保持 `compileSdk = 34` / `targetSdk = 34`，待后续安装 Android 15 SDK 后再升 `targetSdk 35`。
+  - 全仓 Hilt 注入参数 `@ApplicationContext` 统一改为 `@param:ApplicationContext`（消除 Kotlin 2.3 `KT-73255` 警告）；同步清理 `SubscriptionManageViewModelTest`、`QuickAddViewModelTest`、`AccountRepositoryImplTest` 中的编译警告。
+- **R8 Release 构建加固与可选独立签名**：
+  - `app/proguard-rules.pro` 补全 `GlanceAppWidgetReceiver` / `TileService` 与 `app.widget.**` / `app.shortcut.**` 保护规则。
+  - `app/build.gradle.kts` 保留既有 `yunayuDebug` 签名不变，新增可选环境变量驱动的 `yunayuRelease` 签名配置。
+- **CI 自动化回归升级（`.github/workflows/ci.yml`）**：
+  - `test` job 纳入 `:app:assembleRelease`（R8 + LintVital 门禁）。
+  - 新增 `android-test` job（发版 tag / `workflow_dispatch` / 每周日 cron 触发），在 API 34 模拟器实跑 `:data:connectedDebugAndroidTest`（覆盖 `MigrationTest` 等全部真库测试）。
+  - `release` job 改为同时依赖 `[test, android-test]`，并在配置 `YUNAYU_RELEASE_KEYSTORE_B64` 时额外上传签名的 R8 Release APK（同时保留兼容旧安装的 debug APK）。
+
+---
+
+## 47. 告警清零与正式签名切换
+
+- **Compose 1.7 告警清零**：`CategoryDot.kt` 中 14 处 `quadraticBezierTo` 全部替换为 `quadraticTo`（参数签名一致），全量构建消除 Kotlin 编译告警。
+- **正式 R8 Release 签名切换**：
+  - 生成独立 PKCS12 正式签名密钥 `Backups/yunayu-release.jks`（RSA 4096、`SHA256withRSA`、alias `yunayu-release`、有效期 25000 天，已 `.gitignore`），本地配置写入 `local.properties`（已 `.gitignore`），并同步上传 4 个 GitHub Actions Secrets（`YUNAYU_RELEASE_KEYSTORE_B64`、`YUNAYU_RELEASE_KEYSTORE_PASSWORD`、`YUNAYU_RELEASE_KEY_ALIAS`、`YUNAYU_RELEASE_KEY_PASSWORD`）。
+  - `app/build.gradle.kts` 改为配置缓存友好的 `providers.environmentVariable` 优先、回落 `local.properties` 读取签名参数；未配置密钥的 CI `test` 冒烟构建仍产未签名包。
+  - `.github/workflows/ci.yml` 的 `release` 任务切换为强制校验 4 个 `YUNAYU_RELEASE_*` Secrets（不写入 `$GITHUB_ENV` 明文密码），仅构建并发布正式 R8 签名版 `yunayu-bookkeeping-<versionName>-release.apk`（从旧 debug 签名迁移需先导出 JSON 备份再卸载重装恢复）。
+- **发版对齐**：§44–§47 全部改动统一以 **`v2.1.0`**（`versionCode = 9`）正式发布。

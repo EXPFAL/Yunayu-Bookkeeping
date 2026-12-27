@@ -4,24 +4,42 @@ import android.app.Application
 import android.util.Log
 import com.expfal.yunayu.app.notify.SubscriptionReminderNotifyWorker
 import com.expfal.yunayu.app.notify.WeeklyReportNotifyWorker
+import com.expfal.yunayu.app.widget.YunayuWidgetUpdater
+import com.expfal.yunayu.domain.repository.AutoBackupController
+import com.expfal.yunayu.domain.repository.AutoBackupPreferencesRepository
 import com.expfal.yunayu.domain.repository.TagRepository
+import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.usecase.EnsureAccountsUseCase
 import com.expfal.yunayu.domain.usecase.EnsureExpenseTagsUseCase
 import com.expfal.yunayu.domain.usecase.EnsureIncomeTagsUseCase
+import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
-/** Hilt 入口。纯离线启动：仅做数据库初始化校验、本地种子补齐与本地通知调度。 */
+/** Hilt 入口。纯离线启动：仅做数据库初始化校验、本地种子补齐、本地通知调度与桌面小组件刷新。 */
 @HiltAndroidApp
 class YunayuApplication : Application() {
 
     @Inject
     lateinit var tagRepository: TagRepository
+
+    @Inject
+    lateinit var transactionRepository: TransactionRepository
+
+    @Inject
+    lateinit var monthlyBudgetEngine: MonthlyBudgetEngine
 
     @Inject
     lateinit var ensureIncomeTagsUseCase: EnsureIncomeTagsUseCase
@@ -32,6 +50,12 @@ class YunayuApplication : Application() {
     @Inject
     lateinit var ensureAccountsUseCase: EnsureAccountsUseCase
 
+    @Inject
+    lateinit var autoBackupPreferencesRepository: AutoBackupPreferencesRepository
+
+    @Inject
+    lateinit var autoBackupController: AutoBackupController
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -39,11 +63,43 @@ class YunayuApplication : Application() {
         verifyDatabase()
         WeeklyReportNotifyWorker.schedule(this)
         SubscriptionReminderNotifyWorker.schedule(this)
+        observeWidgetUpdates()
         applicationScope.launch {
             delay(COLD_START_DEFER_MS)
             ensureIncomeTags()
             ensureExpenseTags()
             ensureAccounts()
+            syncAutoBackupSchedule()
+        }
+    }
+
+    private fun syncAutoBackupSchedule() {
+        applicationScope.launch {
+            runCatching {
+                val config = autoBackupPreferencesRepository.observeConfig().first()
+                autoBackupController.syncSchedule(config.enabled && config.hasDirectory)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                Log.w(AUTO_BACKUP_TAG, "Failed to sync auto backup schedule", throwable)
+            }
+        }
+    }
+
+    private fun observeWidgetUpdates() {
+        applicationScope.launch {
+            combine(
+                monthlyBudgetEngine.observeSnapshot(LocalDate.now()),
+                transactionRepository.observeHeldCents(),
+            ) { snapshot, held -> snapshot to held }
+                .distinctUntilChanged()
+                .drop(1)
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.w(WIDGET_TAG, "Failed to observe widget updates", throwable)
+                }
+                .collect {
+                    YunayuWidgetUpdater.updateAllIfPresent(this@YunayuApplication)
+                }
         }
     }
 
@@ -88,6 +144,8 @@ class YunayuApplication : Application() {
         private const val INCOME_TAGS_TAG = "YunayuIncomeTags"
         private const val EXPENSE_TAGS_TAG = "YunayuExpenseTags"
         private const val ACCOUNTS_TAG = "YunayuAccounts"
+        private const val WIDGET_TAG = "YunayuWidget"
+        private const val AUTO_BACKUP_TAG = "YunayuAutoBackup"
         private const val COLD_START_DEFER_MS = 400L
     }
 }

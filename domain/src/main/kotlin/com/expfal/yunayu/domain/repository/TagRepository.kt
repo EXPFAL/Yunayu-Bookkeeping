@@ -82,13 +82,4 @@ interface TagRepository {
 
     /** 删除标签；根标签拒绝（抛 [IllegalArgumentException]），子树级联删除与交易置空由 DB 外键执行。 */
     suspend fun deleteTag(tagId: Long)
-
-    /**
-     * 把 [dropTagId] 合并进 [keepTagId]（仅叶子标签可合并）。
-     *
-     * 合并语义：将 [dropTagId] 下的交易迁移到 [keepTagId]，随后删除 [dropTagId]。校验失败（两标签
-     * 不存在、任一为根、[dropTagId] 有子级或两标签相同）抛 [IllegalArgumentException]。仅叶子可合并
-     * 的原因是 tags 子树外键为 `ON DELETE CASCADE`，带子级删除会误删整棵子树。
-     */
-    suspend fun mergeTags(keepTagId: Long, dropTagId: Long)
 }

@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * 0"
 
 jobs:
   test:
@@ -23,12 +26,38 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
 
-      - name: Unit tests, ktlint and Room test APK
-        run: ./gradlew test ktlintCheck :data:assembleDebugAndroidTest --no-daemon
+      - name: Unit tests, ktlint, R8 release smoke build and Room test APK
+        run: ./gradlew test ktlintCheck :app:assembleRelease :data:assembleDebugAndroidTest --no-daemon
+
+  android-test:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Write local.properties
+        run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+
+      - name: Run Room migration & repository androidTests on API 34 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: ./gradlew :data:connectedDebugAndroidTest --no-daemon
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, android-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -45,42 +74,52 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
 
-      - name: Restore debug keystore from secret
+      - name: Restore release keystore from secret
         env:
-          YUNAYU_DEBUG_KEYSTORE_B64: ${{ secrets.YUNAYU_DEBUG_KEYSTORE_B64 }}
+          YUNAYU_RELEASE_KEYSTORE_B64: ${{ secrets.YUNAYU_RELEASE_KEYSTORE_B64 }}
+          YUNAYU_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.YUNAYU_RELEASE_KEYSTORE_PASSWORD }}
+          YUNAYU_RELEASE_KEY_ALIAS: ${{ secrets.YUNAYU_RELEASE_KEY_ALIAS }}
+          YUNAYU_RELEASE_KEY_PASSWORD: ${{ secrets.YUNAYU_RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -z "$YUNAYU_DEBUG_KEYSTORE_B64" ]; then
-            echo "Missing secret YUNAYU_DEBUG_KEYSTORE_B64 — refuse to sign with runner default keystore." >&2
+          if [ -z "$YUNAYU_RELEASE_KEYSTORE_B64" ] || [ -z "$YUNAYU_RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$YUNAYU_RELEASE_KEY_ALIAS" ] || [ -z "$YUNAYU_RELEASE_KEY_PASSWORD" ]; then
+            echo "Missing one or more YUNAYU_RELEASE_* secrets — refuse to publish unsigned release APK." >&2
             exit 1
           fi
           mkdir -p "$HOME/.android"
-          echo "$YUNAYU_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          echo "YUNAYU_KEYSTORE_FILE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          printf '%s' "$YUNAYU_RELEASE_KEYSTORE_B64" | tr -d '\r\n' | base64 -d > "$HOME/.android/release.keystore"
+          echo "YUNAYU_RELEASE_KEYSTORE_FILE=$HOME/.android/release.keystore" >> "$GITHUB_ENV"
 
-      - name: Assemble debug APK
+      - name: Assemble signed R8 release APK
         env:
-          YUNAYU_KEYSTORE_FILE: ${{ env.YUNAYU_KEYSTORE_FILE }}
-        run: ./gradlew :app:assembleDebug --no-daemon
+          YUNAYU_RELEASE_KEYSTORE_FILE: ${{ env.YUNAYU_RELEASE_KEYSTORE_FILE }}
+          YUNAYU_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.YUNAYU_RELEASE_KEYSTORE_PASSWORD }}
+          YUNAYU_RELEASE_KEY_ALIAS: ${{ secrets.YUNAYU_RELEASE_KEY_ALIAS }}
+          YUNAYU_RELEASE_KEY_PASSWORD: ${{ secrets.YUNAYU_RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon
+          test -f app/build/outputs/apk/release/app-release.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          SRC=app/build/outputs/apk/debug/app-debug.apk
-          OUT="yunayu-bookkeeping-${VERSION_NAME}-debug.apk"
-          cp "$SRC" "$OUT"
           TAG="${{ github.ref_name }}"
+          RELEASE_OUT="yunayu-bookkeeping-${VERSION_NAME}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RELEASE_OUT"
           NOTES=$(mktemp)
           cat > "$NOTES" <<EOF
-          云娅记账 ${VERSION_NAME}（debug 签名）。与同一把 debug.keystore 安装的设备可覆盖更新。
+          云娅记账 ${VERSION_NAME}。
+
+          - \`${RELEASE_OUT}\`：正式 R8 压缩混淆签名包（体积更小，后续正式版可直接覆盖更新）。
+          - 从旧版 debug 签名包首次切换到正式签名版时，需先在旧版导出 JSON 备份，再卸载旧包、安装本 release APK 并恢复备份。
 
           构建自 tag \`${TAG}\`。
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$OUT" --clobber
+            gh release upload "$TAG" "$RELEASE_OUT" --clobber
           else
-            gh release create "$TAG" "$OUT" \
+            gh release create "$TAG" "$RELEASE_OUT" \
               --title "$TAG" \
               --notes-file "$NOTES" \
               --latest

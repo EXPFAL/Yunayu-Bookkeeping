@@ -3,12 +3,13 @@
 agp = "8.13.2"
 kotlin = "2.3.21"
 ksp = "2.3.11"
-composeBom = "2024.08.00"
+composeBom = "2025.02.00"
 room = "2.8.4"
 hilt = "2.57.2"
 datastore = "1.1.1"
 splashscreen = "1.0.1"
 work = "2.9.1"
+glance = "1.1.1"
 coreKtx = "1.13.1"
 activityCompose = "1.9.1"
 lifecycle = "2.8.4"
@@ -54,6 +55,9 @@ androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscree
 
 # WorkManager（周日复盘通知）
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+
+# Glance 桌面小组件
+androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 
 # Coroutines（:domain 仅依赖 stdlib + coroutines）
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }

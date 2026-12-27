@@ -4,7 +4,6 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.expfal.yunayu.data.local.YunayuDatabase
-import com.expfal.yunayu.data.local.entity.ReportEntity
 import com.expfal.yunayu.data.local.entity.TagEntity
 import com.expfal.yunayu.data.local.entity.TransactionEntity
 import com.expfal.yunayu.domain.util.TimeWindows
@@ -29,8 +28,7 @@ class TagMutationTest {
     ).build()
     private val tags = db.tagDao()
     private val transactions = db.transactionDao()
-    private val reports = db.reportDao()
-    private val repo = TagRepositoryImpl(tags, transactions, RoomTagMergeExecutor(db, transactions, tags), db)
+    private val repo = TagRepositoryImpl(tags, transactions, db)
 
     @After
     fun close() = db.close()
@@ -67,48 +65,19 @@ class TagMutationTest {
     }
 
     @Test
-    fun renameAndSubtreeDeletionInvalidateOnlyDependentReports() = runBlocking {
+    fun subtreeDeletionNullsTransactionTags() = runBlocking {
         val parent = addTag("教材", addTag("学习"))
         val child = addTag("高数", parent)
         addTransaction(parent, "2025-01")
         addTransaction(child, "2026-01")
-        listOf("2025-01", "2025-02", "2026-01", "2026-07").forEach { addReport(it) }
 
         repo.renameTag(parent, "书本")
-        assertEquals("STALE", status("2025-01"))
-        assertEquals("STALE", status("2025-02"))
-        assertEquals("SUCCESS", status("2026-01"))
+        assertEquals("书本", tags.getAll().single { it.id == parent }.name)
 
         repo.deleteTag(parent)
-        assertEquals("STALE", status("2026-01"))
-        assertEquals("SUCCESS", status("2026-07"))
         val remaining = transactions.getAll()
         assertEquals(2, remaining.size)
         remaining.forEach { assertNull(it.tagId) }
-    }
-
-    @Test
-    fun reportFailureRollsBackRename() = runBlocking {
-        val id = addTag("教材", addTag("学习"))
-        addTransaction(id, "2025-01")
-        addReport("2025-01")
-        abortOn("UPDATE OF status ON reports")
-
-        assertForcedFailure { repo.renameTag(id, "新名") }
-        assertEquals("教材", tags.getAll().single { it.id == id }.name)
-        assertEquals("SUCCESS", status("2025-01"))
-    }
-
-    @Test
-    fun deletionFailureRollsBackReportInvalidation() = runBlocking {
-        val id = addTag("教材", addTag("学习"))
-        addTransaction(id, "2025-01")
-        addReport("2025-01")
-        abortOn("DELETE ON tags")
-
-        assertForcedFailure { repo.deleteTag(id) }
-        assertEquals("SUCCESS", status("2025-01"))
-        assertEquals(id, transactions.getAll().single().tagId)
     }
 
     private fun abortOn(event: String) {
@@ -135,20 +104,6 @@ class TagMutationTest {
                 tagId = tagId,
                 occurredAt = epoch,
                 createdAt = epoch,
-            ),
-        )
-    }
-
-    private suspend fun status(month: String) = reports.getByKey("MONTHLY", month)?.status
-
-    private suspend fun addReport(month: String) {
-        val window = TimeWindows.monthWindowByKey(month)
-        reports.upsert(
-            ReportEntity(
-                reportType = "MONTHLY", periodKey = month,
-                windowStartMs = window.startInclusiveMs, windowEndMs = window.endExclusiveMs,
-                incomeCents = 0, expenseCents = 100, topCategories = "", prevIncomeCents = 0, prevExpenseCents = 0,
-                analysisText = null, status = "SUCCESS", engine = "", contentVersion = "", generatedAt = window.endExclusiveMs,
             ),
         )
     }

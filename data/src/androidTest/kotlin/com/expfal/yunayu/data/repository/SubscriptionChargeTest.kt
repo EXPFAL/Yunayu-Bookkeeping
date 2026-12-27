@@ -7,7 +7,6 @@ import com.expfal.yunayu.data.local.YunayuDatabase
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
 import com.expfal.yunayu.domain.model.Transaction
-import com.expfal.yunayu.domain.repository.ReportRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -24,13 +23,11 @@ class SubscriptionChargeTest {
         InstrumentationRegistry.getInstrumentation().targetContext,
         YunayuDatabase::class.java,
     ).build()
-    private val reports = ReportRepositoryImpl(db.reportDao())
 
-    private fun repository(reportRepository: ReportRepository = reports) = SubscriptionRepositoryImpl(
+    private fun repository() = SubscriptionRepositoryImpl(
         db,
         db.subscriptionDao(),
         TransactionRepositoryImpl(db.transactionDao(), db.accountDao()),
-        reportRepository,
     )
 
     private suspend fun seed(): Subscription {
@@ -60,13 +57,15 @@ class SubscriptionChargeTest {
     @Test
     fun lateFailureRollsBackBothWrites() = runBlocking {
         val sub = seed()
-        val repo = repository(object : ReportRepository by reports {
-            override suspend fun invalidateWhereWindowContains(epochMillis: Long) = error("forced failure")
-        })
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_sub_update BEFORE UPDATE OF last_posted_due_at ON subscriptions " +
+                "BEGIN SELECT RAISE(ABORT, 'forced failure'); END",
+        )
+        val repo = repository()
         val error = runCatching {
             repo.postCharge(sub, sub.billingStartAt, Transaction(amountCents = 300L, occurredAt = sub.billingStartAt))
         }.exceptionOrNull()
-        assertEquals("forced failure", error?.message)
+        assertTrue(error.toString(), error?.message?.contains("forced failure") == true)
         assertTrue(db.transactionDao().getAll().isEmpty())
         assertNull(repo.getById(sub.id)?.lastPostedDueAt)
     }

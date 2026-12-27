@@ -1,6 +1,5 @@
 package com.expfal.yunayu.ui.di
 
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
@@ -30,8 +29,7 @@ object QuickAddModule {
     @Provides
     fun provideAddTransactionUseCase(
         transactionRepository: TransactionRepository,
-        reportRepository: ReportRepository,
-    ): AddTransactionUseCase = AddTransactionUseCase(transactionRepository, reportRepository)
+    ): AddTransactionUseCase = AddTransactionUseCase(transactionRepository)
 
     @Provides
     fun provideRecordTransferUseCase(

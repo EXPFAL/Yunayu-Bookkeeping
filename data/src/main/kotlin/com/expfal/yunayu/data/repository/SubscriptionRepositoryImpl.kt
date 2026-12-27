@@ -9,7 +9,6 @@ import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
 import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.initialBillingStartAt
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
@@ -23,7 +22,6 @@ class SubscriptionRepositoryImpl @Inject constructor(
     private val database: YunayuDatabase,
     private val subscriptionDao: SubscriptionDao,
     private val transactions: TransactionRepository,
-    private val reports: ReportRepository,
 ) : SubscriptionRepository {
 
     override fun observeAll(): Flow<List<Subscription>> =
@@ -50,7 +48,6 @@ class SubscriptionRepositoryImpl @Inject constructor(
             require(expense.type == TransactionType.EXPENSE && expense.amountCents == current.amountCents)
             val id = transactions.add(expense)
             update(current.copy(lastPostedDueAt = dueAt, lastPostedAt = System.currentTimeMillis()))
-            reports.invalidateWhereWindowContains(expense.occurredAt)
             id
         }
 

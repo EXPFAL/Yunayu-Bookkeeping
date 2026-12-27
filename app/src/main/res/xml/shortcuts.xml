@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_quick_add"
+        android:shortcutId="quick_add"
+        android:shortcutLongLabel="@string/shortcut_quick_add_long"
+        android:shortcutShortLabel="@string/shortcut_quick_add_short">
+        <intent
+            android:action="com.expfal.yunayu.action.QUICK_ADD"
+            android:targetClass="com.expfal.yunayu.app.MainActivity"
+            android:targetPackage="com.expfal.yunayu.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_stats"
+        android:shortcutId="weekly_stats"
+        android:shortcutLongLabel="@string/shortcut_stats_long"
+        android:shortcutShortLabel="@string/shortcut_stats_short">
+        <intent
+            android:action="com.expfal.yunayu.action.WEEKLY_REPORT"
+            android:targetClass="com.expfal.yunayu.app.MainActivity"
+            android:targetPackage="com.expfal.yunayu.app" />
+    </shortcut>
+</shortcuts>

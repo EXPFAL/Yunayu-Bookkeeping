@@ -14,11 +14,8 @@ import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.Transfer
 import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.QuickAddTemplateRepository
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
@@ -203,6 +200,63 @@ class QuickAddViewModelTest {
         assertTrue(vm.uiState.value.templates.isEmpty())
     }
 
+    @Test
+    fun `saves arithmetic expression directly and evaluates on equals`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val vm = viewModel(txRepo = txRepo)
+        runCurrent()
+
+        "12".forEach(vm::onDigit)
+        vm.onOperator('+')
+        "8".forEach(vm::onDigit)
+        vm.onSave()
+        runCurrent()
+
+        assertEquals(2_000L, txRepo.added.single().amountCents)
+
+        "30".forEach(vm::onDigit)
+        vm.onOperator('÷')
+        "2".forEach(vm::onDigit)
+        vm.onEvaluate()
+        assertEquals("15", vm.uiState.value.amountText)
+        vm.onSave()
+        runCurrent()
+
+        assertEquals(listOf(2_000L, 1_500L), txRepo.added.map { it.amountCents })
+    }
+
+    @Test
+    fun `custom occurredAt is persisted for expense and transfer then reset`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val transferRepo = FakeTransferRepository()
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(1L, "微信"), Account(2L, "支付宝"))
+        }
+        val vm = viewModel(txRepo = txRepo, accountRepo = accountRepo, transferRepo = transferRepo)
+        runCurrent()
+
+        val customTime = 1_735_000_000_000L
+        vm.onOccurredAtChange(customTime)
+        "10".forEach(vm::onDigit)
+        vm.onSave()
+        runCurrent()
+
+        assertEquals(customTime, txRepo.added.single().occurredAt)
+        assertEquals(null, vm.uiState.value.occurredAt)
+
+        val transferTime = 1_734_000_000_000L
+        vm.setTransferMode()
+        vm.onSelectFromAccount(1L)
+        vm.onSelectToAccount(2L)
+        vm.onOccurredAtChange(transferTime)
+        "20".forEach(vm::onDigit)
+        vm.onSave()
+        runCurrent()
+
+        assertEquals(transferTime, transferRepo.inserted.single().occurredAt)
+        assertEquals(null, vm.uiState.value.occurredAt)
+    }
+
     private fun tag(id: Long, name: String, parentId: Long? = null) =
         Tag(id = id, name = name, parentId = parentId)
 
@@ -217,7 +271,7 @@ class QuickAddViewModelTest {
             accountRepository = accountRepo,
             tagRepository = tagRepo,
             getRecentCategoriesUseCase = GetRecentCategoriesUseCase(tagRepo),
-            addTransactionUseCase = AddTransactionUseCase(txRepo, FakeReportRepository()),
+            addTransactionUseCase = AddTransactionUseCase(txRepo),
             recordTransferUseCase = RecordTransferUseCase(transferRepo),
             monthlyBudgetEngine = FakeBudgetEngine(),
             templateRepository = templateRepo,
@@ -245,8 +299,8 @@ class QuickAddViewModelTest {
         override suspend fun getDeleteImpact(id: Long): AccountDeleteImpact = AccountDeleteImpact(0)
         override suspend fun deleteAccount(id: Long) = Unit
         override fun observeLastUsedAccountId(): Flow<Long?> = flowOf(lastUsed)
-        override suspend fun saveLastUsedAccountId(accountId: Long?) {
-            savedLastUsed = accountId
+        override suspend fun saveLastUsedAccountId(id: Long?) {
+            savedLastUsed = id
         }
         override suspend fun updateInitialBalance(accountId: Long, cents: Long) = Unit
     }
@@ -266,7 +320,6 @@ class QuickAddViewModelTest {
         override suspend fun renameTag(tagId: Long, newName: String) = Unit
         override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = TagDeleteImpact(0, 0, emptyList())
         override suspend fun deleteTag(tagId: Long) = Unit
-        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
     }
 
     private class FakeTransactionRepository : TransactionRepository {
@@ -325,13 +378,6 @@ class QuickAddViewModelTest {
             return inserted.size.toLong()
         }
         override suspend fun deleteById(id: Long) = Unit
-    }
-
-    private class FakeReportRepository : ReportRepository {
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-        override suspend fun upsert(report: Report) = Unit
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) = Unit
     }
 
     private class FakeQuickAddTemplateRepository : QuickAddTemplateRepository {

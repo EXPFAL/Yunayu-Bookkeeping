@@ -417,6 +417,8 @@ class AccountRepositoryImplTest {
         override fun transferDao(): TransferDao = throw UnsupportedOperationException()
         override fun reportDao(): ReportDao = throw UnsupportedOperationException()
         override fun subscriptionDao(): SubscriptionDao = throw UnsupportedOperationException()
+
+        @Suppress("OVERRIDE_DEPRECATION")
         override fun createOpenHelper(config: DatabaseConfiguration): SupportSQLiteOpenHelper =
             throw UnsupportedOperationException()
         override fun createInvalidationTracker(): InvalidationTracker = throw UnsupportedOperationException()
