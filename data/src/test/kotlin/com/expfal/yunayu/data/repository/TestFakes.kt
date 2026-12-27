@@ -296,9 +296,11 @@ class FakeTransactionDao : TransactionDao {
         noteKeyword: String?,
         accountMode: Int,
         accountId: Long?,
+        type: String?,
+        uncategorizedOnly: Int,
         limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
-        filteredCalls += FilterCall(startInclusiveMs, endExclusiveMs, noteKeyword, accountMode, accountId)
+        filteredCalls += FilterCall(startInclusiveMs, endExclusiveMs, noteKeyword, accountMode, accountId, type, uncategorizedOnly)
         return filteredRowsFlow
     }
 
@@ -309,11 +311,40 @@ class FakeTransactionDao : TransactionDao {
         tagIds: List<Long>,
         accountMode: Int,
         accountId: Long?,
+        type: String?,
         limit: Int,
     ): Flow<List<TransactionDao.RecentTransactionRow>> {
-        filteredByTagsCalls += FilterByTagsCall(startInclusiveMs, endExclusiveMs, noteKeyword, tagIds, accountMode, accountId)
+        filteredByTagsCalls += FilterByTagsCall(
+            startInclusiveMs,
+            endExclusiveMs,
+            noteKeyword,
+            tagIds,
+            accountMode,
+            accountId,
+            type,
+        )
         return filteredByTagsRowsFlow
     }
+
+    override fun observeFilteredTotals(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        noteKeyword: String?,
+        accountMode: Int,
+        accountId: Long?,
+        type: String?,
+        uncategorizedOnly: Int,
+    ): Flow<TransactionDao.WindowTotalsRow> = flowOf(TransactionDao.WindowTotalsRow(0L, 0L))
+
+    override fun observeFilteredTotalsByTags(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        noteKeyword: String?,
+        tagIds: List<Long>,
+        accountMode: Int,
+        accountId: Long?,
+        type: String?,
+    ): Flow<TransactionDao.WindowTotalsRow> = flowOf(TransactionDao.WindowTotalsRow(0L, 0L))
 
     override suspend fun countByTagIds(tagIds: List<Long>): Int {
         countByTagIdsCalls += tagIds
@@ -449,6 +480,8 @@ data class FilterCall(
     val noteKeyword: String?,
     val accountMode: Int,
     val accountId: Long?,
+    val type: String? = null,
+    val uncategorizedOnly: Int = 0,
 )
 
 /** 一次 [TransactionDao.observeFilteredByTags] 调用的入参快照。 */
@@ -459,4 +492,5 @@ data class FilterByTagsCall(
     val tagIds: List<Long>,
     val accountMode: Int,
     val accountId: Long?,
+    val type: String? = null,
 )

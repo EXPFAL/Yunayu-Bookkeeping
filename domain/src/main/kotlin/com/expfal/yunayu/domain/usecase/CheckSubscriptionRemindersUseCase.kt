@@ -15,7 +15,8 @@ data class SubscriptionReminder(
 )
 
 /**
- * 扫描生效订阅，返回距扣费日恰好 [SUBSCRIPTION_REMINDER_DAYS_BEFORE] 天、且尚未推送过的提醒项。
+ * 扫描生效订阅，返回扣费日在今天至 [SUBSCRIPTION_REMINDER_DAYS_BEFORE] 天内、且尚未推送过的提醒项。
+ * 窗口覆盖恰好提前 3 天，也覆盖当天任务延误后仍未推送的项。
  */
 class CheckSubscriptionRemindersUseCase(
     private val subscriptionRepository: SubscriptionRepository,
@@ -25,7 +26,9 @@ class CheckSubscriptionRemindersUseCase(
     suspend operator fun invoke(): List<SubscriptionReminder> {
         val subscriptions = subscriptionRepository.observeAll().first()
         return subscriptions
-            .filter { it.isActive && it.daysUntilDue() == SUBSCRIPTION_REMINDER_DAYS_BEFORE }
+            .filter { subscription ->
+                subscription.isActive && subscription.daysUntilDue() in 0..SUBSCRIPTION_REMINDER_DAYS_BEFORE
+            }
             .mapNotNull { subscription -> subscription.toReminderOrNull() }
     }
 

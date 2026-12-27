@@ -215,6 +215,14 @@ object LedgerBackupCodec {
         appendJsonNumber("createdAt", s.createdAt)
         append(',')
         appendJsonNumber("updatedAt", s.updatedAt)
+        append(',')
+        if (s.tagId == null) append("\"tagId\":null") else appendJsonNumber("tagId", s.tagId)
+        append(',')
+        if (s.defaultAccountId == null) {
+            append("\"defaultAccountId\":null")
+        } else {
+            appendJsonNumber("defaultAccountId", s.defaultAccountId)
+        }
         append('}')
     }
 
@@ -333,6 +341,8 @@ object LedgerBackupCodec {
         lastPostedAt = o.longOrNull("lastPostedAt"),
         createdAt = o.long("createdAt", 0L),
         updatedAt = o.long("updatedAt", 0L),
+        tagId = o.longOrNull("tagId"),
+        defaultAccountId = o.longOrNull("defaultAccountId"),
     )
 
     private fun parseReport(o: Row): BackupReport = BackupReport(

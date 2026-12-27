@@ -1,6 +1,7 @@
 package com.expfal.yunayu.ui.screen.quickadd
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,11 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -43,14 +47,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.AmountExpressionDisplay
 import com.expfal.yunayu.ui.component.LedgerEntryLayout
 import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.util.formatCents
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import com.expfal.yunayu.ui.util.tagDisplayName
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
@@ -176,7 +182,14 @@ private fun QuickAddScreenContent(
     LedgerEntryLayout(
         modifier = modifier,
         numberPad = {
-            if (!uiState.nlMode) NumberPad(onDigit = viewModel::onDigit, onDelete = viewModel::onDelete)
+            if (!uiState.nlMode) {
+                NumberPad(
+                    onDigit = viewModel::onDigit,
+                    onDelete = viewModel::onDelete,
+                    onOperator = viewModel::onOperator,
+                    onEvaluate = viewModel::onEvaluate,
+                )
+            }
         },
         actions = {
             if (!uiState.nlMode) SaveEntryButton(uiState, viewModel::onSave)
@@ -234,6 +247,17 @@ private fun ManualEntryFields(
         onTypeChange = viewModel::setType,
         onTransfer = viewModel::setTransferMode,
     )
+    if (!uiState.transferMode && uiState.templates.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        TemplateChipsRow(
+            templates = uiState.templates,
+            onApply = viewModel::applyTemplate,
+            onDelete = viewModel::deleteTemplate,
+        )
+    }
+    if (!uiState.transferMode) {
+        TextButton(onClick = viewModel::saveCurrentAsTemplate) { Text("存为常用") }
+    }
     Spacer(modifier = Modifier.height(12.dp))
     AmountDisplay(amountText = uiState.amountText)
     Spacer(modifier = Modifier.height(12.dp))
@@ -257,16 +281,55 @@ private fun ManualEntryFields(
     Spacer(Modifier.height(8.dp))
 }
 
+@Composable
+private fun TemplateChipsRow(
+    templates: List<QuickAddTemplate>,
+    onApply: (QuickAddTemplate) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    var pendingDelete by remember { mutableStateOf<QuickAddTemplate?>(null) }
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        templates.forEach { template ->
+            AssistChip(
+                onClick = { onApply(template) },
+                label = { Text(template.name) },
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "删除常用",
+                        modifier = Modifier
+                            .size(AssistChipDefaults.IconSize)
+                            .clickable { pendingDelete = template },
+                    )
+                },
+            )
+        }
+    }
+    pendingDelete?.let { template ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除常用") },
+            text = { Text("删除「${template.name}」？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete(template.id)
+                        pendingDelete = null
+                    },
+                ) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("取消") } },
+        )
+    }
+}
+
 /** 金额大字显示（仅手动记模式）。 */
 @Composable
 private fun AmountDisplay(amountText: String) {
-    Text(
-        text = "¥ " + formatCents(parseAmountToCents(amountText) ?: 0L),
-        style = MaterialTheme.typography.displayLarge,
-        color = MaterialTheme.colorScheme.onSurface,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    AmountExpressionDisplay(amountText = amountText)
 }
 
 /** 数字模式三段式切换控件：支出 / 收入 / 转账。 */
@@ -407,7 +470,7 @@ private fun SaveEntryButton(uiState: QuickAddUiState, onSave: () -> Unit) {
     Button(
         onClick = onSave,
         enabled = !uiState.saving &&
-            parseAmountToCents(uiState.amountText) != null &&
+            resolvedAmountCents(uiState.amountText) != null &&
             (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null)),
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
     ) {

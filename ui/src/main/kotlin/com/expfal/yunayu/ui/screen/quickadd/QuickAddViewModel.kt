@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.IncomeTags
+import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.nl.ParseNaturalLanguageTransactionUseCase
@@ -13,6 +14,7 @@ import com.expfal.yunayu.domain.nl.model.NlParseFailure
 import com.expfal.yunayu.domain.nl.model.NlParseResult
 import com.expfal.yunayu.domain.nl.model.NlTransactionDraft
 import com.expfal.yunayu.domain.repository.AccountRepository
+import com.expfal.yunayu.domain.repository.QuickAddTemplateRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.AddParsedTransactionUseCase
 import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
@@ -21,7 +23,10 @@ import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.util.appendAmountDigit
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.appendAmountOperator
+import com.expfal.yunayu.ui.util.centsToAmountText
+import com.expfal.yunayu.ui.util.evaluateAmountExpression
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -79,6 +84,7 @@ data class QuickAddUiState(
     val transferError: String? = null,
     /** 数字模式收支的可选手动备注；转账模式忽略（转账有独立 [transferNote]）。 */
     val manualNote: String = "",
+    val templates: List<QuickAddTemplate> = emptyList(),
 )
 
 /** 快捷录入对外暴露的一次性事件。 */
@@ -115,6 +121,7 @@ class QuickAddViewModel @Inject constructor(
     private val recordTransferUseCase: RecordTransferUseCase,
     private val suggestTagsFromNoteUseCase: SuggestTagsFromNoteUseCase,
     private val monthlyBudgetEngine: MonthlyBudgetEngine,
+    private val templateRepository: QuickAddTemplateRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(QuickAddUiState())
@@ -140,6 +147,14 @@ class QuickAddViewModel @Inject constructor(
         tagChosenByUser = { tagChosenByUser },
     )
 
+    init {
+        viewModelScope.launch {
+            templateRepository.observeAll().collect { templates ->
+                _uiState.update { it.copy(templates = templates) }
+            }
+        }
+    }
+
     private val _events = MutableSharedFlow<QuickAddEvent>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -160,7 +175,11 @@ class QuickAddViewModel @Inject constructor(
         parseJob?.cancel()
         noteSuggest.cancel()
         _uiState.update {
-            QuickAddUiState(accounts = it.accounts, selectedAccountId = it.selectedAccountId)
+            QuickAddUiState(
+                accounts = it.accounts,
+                selectedAccountId = it.selectedAccountId,
+                templates = it.templates,
+            )
         }
         accountsJob = viewModelScope.launch { reloadAccounts() }
         refreshSuggestedTags()
@@ -261,6 +280,92 @@ class QuickAddViewModel @Inject constructor(
     fun onDigit(digit: Char) {
         if (_uiState.value.saving) return
         _uiState.update { state -> state.copy(amountText = appendAmountDigit(state.amountText, digit)) }
+    }
+
+    fun onOperator(operator: Char) {
+        if (_uiState.value.saving) return
+        _uiState.update { state -> state.copy(amountText = appendAmountOperator(state.amountText, operator)) }
+    }
+
+    fun onEvaluate() {
+        if (_uiState.value.saving) return
+        val evaluated = evaluateAmountExpression(_uiState.value.amountText) ?: return
+        _uiState.update { it.copy(amountText = evaluated) }
+    }
+
+    fun applyTemplate(template: QuickAddTemplate) {
+        if (_uiState.value.saving) return
+        viewModelScope.launch {
+            val tagId = template.tagId?.takeIf { id ->
+                runCatching { tagRepository.getAll().any { it.id == id } }.getOrDefault(false)
+            }
+            val accountId = template.accountId?.takeIf { id ->
+                runCatching { accountRepository.getAccounts().any { it.id == id } }.getOrDefault(false)
+            }
+            val typeChanged = _uiState.value.transactionType != template.type || _uiState.value.transferMode
+            tagChosenByUser = tagId != null
+            accountChosenByUser = accountId != null
+            if (typeChanged) {
+                allTagsJob?.cancel()
+            }
+            _uiState.update {
+                it.copy(
+                    nlMode = false,
+                    transferMode = false,
+                    amountText = centsToAmountText(template.amountCents),
+                    transactionType = template.type,
+                    selectedTagId = tagId,
+                    selectedAccountId = accountId,
+                    manualNote = template.note,
+                    suggestedTags = if (typeChanged) emptyList() else it.suggestedTags,
+                    allTagsByRoot = if (typeChanged) emptyMap() else it.allTagsByRoot,
+                    noteSuggestedTags = emptyList(),
+                )
+            }
+            if (typeChanged) {
+                refreshSuggestedTags()
+                noteSuggest.schedule(_uiState.value.manualNote)
+            }
+        }
+    }
+
+    fun deleteTemplate(id: Long) {
+        viewModelScope.launch {
+            runCatching { templateRepository.delete(id) }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.w(TAG, "Failed to delete template", throwable)
+                }
+        }
+    }
+
+    fun saveCurrentAsTemplate() {
+        val state = _uiState.value
+        if (state.saving || state.nlMode || state.transferMode) return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
+        val name = state.manualNote.trim().ifEmpty {
+            state.selectedTagId?.let { id ->
+                state.allTagsByRoot.values.flatten().firstOrNull { it.id == id }?.name
+            } ?: "常用"
+        }
+        viewModelScope.launch {
+            runCatching {
+                templateRepository.upsert(
+                    QuickAddTemplate(
+                        id = 0L,
+                        name = name,
+                        amountCents = amountCents,
+                        type = state.transactionType,
+                        tagId = state.selectedTagId,
+                        accountId = state.selectedAccountId,
+                        note = state.manualNote,
+                    ),
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                Log.w(TAG, "Failed to save template", throwable)
+            }
+        }
     }
 
     /** 删除最后一位输入。 */
@@ -370,7 +475,7 @@ class QuickAddViewModel @Inject constructor(
     fun onSave() {
         val state = _uiState.value
         if (state.saving) return
-        val amountCents = parseAmountToCents(state.amountText) ?: return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
         if (state.transferMode) {
             persistTransfer(amountCents)
             return
@@ -389,7 +494,7 @@ class QuickAddViewModel @Inject constructor(
         if (nlConfirmPending) {
             persistNl()
         } else {
-            val amountCents = parseAmountToCents(_uiState.value.amountText) ?: return
+            val amountCents = resolvedAmountCents(_uiState.value.amountText) ?: return
             persist(amountCents)
         }
     }

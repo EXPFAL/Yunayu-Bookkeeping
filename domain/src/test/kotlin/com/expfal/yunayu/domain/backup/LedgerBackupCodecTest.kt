@@ -52,7 +52,10 @@ class LedgerBackupCodecTest {
             transactions = List(2_000) { sample.transactions.single().copy(id = it + 1L, note = "书📚\n$it") },
             transfers = listOf(BackupTransfer(1L, 1L, 2L, 500L, null, 2L, 3L)),
             subscriptions = listOf(
-                BackupSubscription(1L, "会员", 250L, "YEARLY", null, false, 1L, 2L, null, 1L, 2L),
+                BackupSubscription(
+                    1L, "会员", 250L, "YEARLY", null, false, 1L, 2L, null, 1L, 2L,
+                    tagId = 11L, defaultAccountId = 1L,
+                ),
             ),
             reports = listOf(
                 BackupReport(
@@ -80,7 +83,7 @@ class LedgerBackupCodecTest {
             json.replace("\"reports\":[]", "\"reports\":{}"),
             json.replace("\"subscriptions\":[],", ""),
             json.replace("\"transfers\":[]", "\"transfers\":[],\"transfers\":[]"),
-            json.replace("\"dbVersion\":10", "\"dbVersion\":4294967306"),
+            json.replace("\"dbVersion\":${LedgerBackup.CURRENT_DB_VERSION}", "\"dbVersion\":4294967306"),
             json.replace("\"amountCents\":500", "\"amountCents\":500.5"),
             json.replace("\"amountCents\":500", "\"amountCents\":9223372036854775808"),
             json.replace("\"initialBalanceCents\":100", "\"initialBalanceCents\":\"100\""),
@@ -116,6 +119,21 @@ class LedgerBackupCodecTest {
             LedgerBackupCodec.decode("""{"formatVersion":1,"dbVersion":10,"exportedAt":1}""")
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
+    fun `old subscription backup without optional fields decodes as null`() {
+        val json = LedgerBackupCodec.encode(
+            sampleBackup().copy(
+                dbVersion = 10,
+                subscriptions = listOf(
+                    BackupSubscription(1L, "会员", 250L, "YEARLY", null, true, 1L, null, null, 1L, 2L),
+                ),
+            ),
+        ).replace(",\"tagId\":null,\"defaultAccountId\":null", "")
+        val decoded = LedgerBackupCodec.decode(json)
+        assertEquals(null, decoded.subscriptions.single().tagId)
+        assertEquals(null, decoded.subscriptions.single().defaultAccountId)
     }
 
     @Test

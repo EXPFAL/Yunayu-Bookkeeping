@@ -2,6 +2,7 @@ package com.expfal.yunayu.data.nlparse
 
 import android.util.Log
 import com.expfal.yunayu.domain.model.NlApiConfig
+import com.expfal.yunayu.domain.model.NlAuthHeaderMode
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,7 +29,7 @@ internal class CompletionRequester(
         config: NlApiConfig,
         systemInstruction: String,
         userText: String,
-        maxCompletionTokens: Int = DEFAULT_MAX_COMPLETION_TOKENS,
+        maxCompletionTokens: Int = config.maxCompletionTokens,
     ): String? {
         val url = "${config.baseUrl.trimEnd('/')}$CHAT_COMPLETIONS_PATH"
         Log.d(TAG, "Requesting: $url with model: ${config.model}")
@@ -75,9 +76,7 @@ internal class CompletionRequester(
             connection.connectTimeout = connectTimeoutMillis
             connection.readTimeout = readTimeoutMillis
             connection.doOutput = true
-            // 设置认证头：同时支持 Authorization: Bearer 和 api-key 两种格式，兼容不同 API 提供商
-            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-            connection.setRequestProperty("api-key", config.apiKey)
+            applyAuthHeaders(connection, config)
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use {
                 it.write(
@@ -90,6 +89,19 @@ internal class CompletionRequester(
             throw e
         }
         return connection
+    }
+
+    private fun applyAuthHeaders(connection: HttpURLConnection, config: NlApiConfig) {
+        when (config.authHeaderMode) {
+            NlAuthHeaderMode.BEARER ->
+                connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+            NlAuthHeaderMode.API_KEY ->
+                connection.setRequestProperty("api-key", config.apiKey)
+            NlAuthHeaderMode.BOTH -> {
+                connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                connection.setRequestProperty("api-key", config.apiKey)
+            }
+        }
     }
 
     /** 用 org.json 组装 chat/completions 请求体。 */
@@ -171,6 +183,8 @@ internal class CompletionRequester(
             baseUrl = saved.baseUrl.trim().ifBlank { defaultBaseUrl },
             model = saved.model.trim().ifBlank { defaultModel },
             apiKey = saved.apiKey.trim().ifBlank { defaultApiKey },
+            authHeaderMode = saved.authHeaderMode,
+            maxCompletionTokens = NlApiConfig.sanitizeMaxCompletionTokens(saved.maxCompletionTokens),
         )
     }
 }

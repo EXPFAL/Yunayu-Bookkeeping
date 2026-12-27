@@ -7,10 +7,13 @@ import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.SUBSCRIPTION_DUE_WINDOW_DAYS
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
+import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
+import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.PostSubscriptionChargeResult
 import com.expfal.yunayu.domain.usecase.PostSubscriptionChargeUseCase
+import com.expfal.yunayu.domain.util.TagTreeLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
@@ -36,6 +39,7 @@ data class SubscriptionManageUiState(
     val dueSubscriptions: List<Subscription> = emptyList(),
     val accounts: List<Account> = emptyList(),
     val selectedAccountId: Long? = null,
+    val allTagsByRoot: Map<Tag, List<Tag>> = emptyMap(),
     val busy: Boolean = false,
     val errorMessage: String? = null,
     val editingSubscription: Subscription? = null,
@@ -58,12 +62,13 @@ sealed interface SubscriptionManageEvent {
 
 /**
  * 「订阅开支」ViewModel：观察订阅列表并计算生效项的月均摊合计；
- * 承载增 / 改 / 删、到期提醒与一键记一笔。
+ * 承载增 / 改 / 删、到期窗口展示与一键记一笔。系统到期通知由应用层每日 Worker 发送。
  */
 @HiltViewModel
 class SubscriptionManageViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val accountRepository: AccountRepository,
+    private val tagRepository: TagRepository,
     private val postSubscriptionChargeUseCase: PostSubscriptionChargeUseCase,
 ) : ViewModel() {
 
@@ -78,6 +83,7 @@ class SubscriptionManageViewModel @Inject constructor(
 
     init {
         loadAccounts()
+        loadAllTags()
         viewModelScope.launch {
             subscriptionRepository.observeAll()
                 .catch { throwable ->
@@ -120,6 +126,25 @@ class SubscriptionManageViewModel @Inject constructor(
         }
     }
 
+    private fun loadAllTags() {
+        viewModelScope.launch {
+            val mapping = runCatching {
+                TagTreeLoader.loadByRoot(
+                    tagRepository = tagRepository,
+                    onChildFailure = { rootId, throwable ->
+                        Log.w(TAG, "Failed to load children for root $rootId", throwable)
+                    },
+                )
+            }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.w(TAG, "Failed to load all tags", throwable)
+                }
+                .getOrDefault(emptyMap())
+            _uiState.update { it.copy(allTagsByRoot = mapping) }
+        }
+    }
+
     private suspend fun rememberLastUsedAccount(accountId: Long?) {
         try {
             accountRepository.saveLastUsedAccountId(accountId)
@@ -139,6 +164,8 @@ class SubscriptionManageViewModel @Inject constructor(
         isActive: Boolean,
         billingStartAt: Long,
         lastPostedDueAt: Long? = null,
+        tagId: Long? = null,
+        defaultAccountId: Long? = null,
     ) {
         if (_uiState.value.busy) return
         val validationError = validate(name, amountCents)
@@ -158,6 +185,8 @@ class SubscriptionManageViewModel @Inject constructor(
                         isActive = isActive,
                         billingStartAt = billingStartAt,
                         lastPostedDueAt = lastPostedDueAt,
+                        tagId = tagId,
+                        defaultAccountId = defaultAccountId,
                     ),
                 )
             }
@@ -189,6 +218,8 @@ class SubscriptionManageViewModel @Inject constructor(
         lastPostedDueAt: Long?,
         lastPostedAt: Long?,
         createdAt: Long,
+        tagId: Long? = null,
+        defaultAccountId: Long? = null,
     ) {
         if (_uiState.value.busy) return
         val validationError = validate(name, amountCents)
@@ -211,6 +242,8 @@ class SubscriptionManageViewModel @Inject constructor(
                         lastPostedDueAt = lastPostedDueAt,
                         lastPostedAt = lastPostedAt,
                         createdAt = createdAt,
+                        tagId = tagId,
+                        defaultAccountId = defaultAccountId,
                     ),
                 )
             }

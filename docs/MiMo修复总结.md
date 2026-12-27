@@ -29,11 +29,12 @@ connection.setRequestProperty("api-key", config.apiKey)
 .put("max_completion_tokens", MAX_COMPLETION_TOKENS)
 ```
 
-新增常量：
+新增常量（当时取值 `1024`）。当前代码默认已改为记账短 JSON 口径：
 ```kotlin
-/** 最大补全 token 数，部分 API（如 MiMo）需要此参数。 */
-private const val MAX_COMPLETION_TOKENS = 1024
+/** 默认最大补全 token 数（记账解析短 JSON）。 */
+private const val DEFAULT_MAX_COMPLETION_TOKENS = 256
 ```
+请求体字段仍是 `max_completion_tokens`。
 
 ### 3. 增强日志记录
 **文件**：`data/src/main/kotlin/com/expfal/yunayu/data/nlparse/CompletionRequester.kt`

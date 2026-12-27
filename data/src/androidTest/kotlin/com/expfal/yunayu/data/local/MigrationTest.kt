@@ -318,6 +318,34 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate10To11_addsOptionalSubscriptionTagAndAccount() {
+        helper.createDatabase(TEST_DB, 10).apply {
+            execSQL(
+                "INSERT INTO subscriptions " +
+                    "(name, amount_cents, billing_cycle, note, is_active, created_at, updated_at, " +
+                    "billing_start_at, last_posted_at, last_posted_due_at) " +
+                    "VALUES ('Cursor Pro', 13900, 'MONTHLY', NULL, 1, 1, 1, 0, NULL, NULL)",
+            )
+            close()
+        }
+
+        val db: SupportSQLiteDatabase =
+            helper.runMigrationsAndValidate(
+                TEST_DB,
+                11,
+                true,
+                YunayuDatabase.MIGRATION_10_11,
+            )
+
+        db.query("SELECT name, tag_id, default_account_id FROM subscriptions WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Cursor Pro", cursor.getString(0))
+            assertTrue(cursor.isNull(1))
+            assertTrue(cursor.isNull(2))
+        }
+    }
+
     private companion object {
         const val TEST_DB = "migration-test.db"
     }

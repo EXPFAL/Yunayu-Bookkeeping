@@ -256,6 +256,8 @@ interface TransactionDao {
             "AND (:noteKeyword IS NULL OR t.note LIKE '%' || :noteKeyword || '%' ESCAPE '\\') " +
             "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
             "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
+            "AND (:type IS NULL OR t.type = :type) " +
+            "AND (:uncategorizedOnly = 0 OR t.tag_id IS NULL) " +
             "ORDER BY t.occurred_at DESC, t.id DESC LIMIT :limit",
     )
     fun observeFiltered(
@@ -264,6 +266,8 @@ interface TransactionDao {
         noteKeyword: String?,
         accountMode: Int,
         accountId: Long?,
+        type: String?,
+        uncategorizedOnly: Int,
         limit: Int,
     ): Flow<List<RecentTransactionRow>>
 
@@ -281,6 +285,7 @@ interface TransactionDao {
             "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
             "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
             "AND t.tag_id IN (:tagIds) " +
+            "AND (:type IS NULL OR t.type = :type) " +
             "ORDER BY t.occurred_at DESC, t.id DESC LIMIT :limit",
     )
     fun observeFilteredByTags(
@@ -290,8 +295,57 @@ interface TransactionDao {
         tagIds: List<Long>,
         accountMode: Int,
         accountId: Long?,
+        type: String?,
         limit: Int,
     ): Flow<List<RecentTransactionRow>>
+
+    /** 当前筛选条件下的收支汇总（不受列表分页限制）。 */
+    @Query(
+        "SELECT " +
+            "COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE 0 END), 0) AS income_cents, " +
+            "COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount_cents ELSE 0 END), 0) AS expense_cents " +
+            "FROM transactions t " +
+            "WHERE (:startInclusiveMs IS NULL OR t.occurred_at >= :startInclusiveMs) " +
+            "AND (:endExclusiveMs IS NULL OR t.occurred_at < :endExclusiveMs) " +
+            "AND (:noteKeyword IS NULL OR t.note LIKE '%' || :noteKeyword || '%' ESCAPE '\\') " +
+            "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
+            "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
+            "AND (:type IS NULL OR t.type = :type) " +
+            "AND (:uncategorizedOnly = 0 OR t.tag_id IS NULL)",
+    )
+    fun observeFilteredTotals(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        noteKeyword: String?,
+        accountMode: Int,
+        accountId: Long?,
+        type: String?,
+        uncategorizedOnly: Int,
+    ): Flow<WindowTotalsRow>
+
+    /** 标签多选筛选下的收支汇总（不受列表分页限制）。 */
+    @Query(
+        "SELECT " +
+            "COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount_cents ELSE 0 END), 0) AS income_cents, " +
+            "COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount_cents ELSE 0 END), 0) AS expense_cents " +
+            "FROM transactions t " +
+            "WHERE (:startInclusiveMs IS NULL OR t.occurred_at >= :startInclusiveMs) " +
+            "AND (:endExclusiveMs IS NULL OR t.occurred_at < :endExclusiveMs) " +
+            "AND (:noteKeyword IS NULL OR t.note LIKE '%' || :noteKeyword || '%' ESCAPE '\\') " +
+            "AND (:accountMode = 0 OR (:accountMode = 1 AND t.account_id IS NULL) " +
+            "OR (:accountMode = 2 AND t.account_id = :accountId)) " +
+            "AND t.tag_id IN (:tagIds) " +
+            "AND (:type IS NULL OR t.type = :type)",
+    )
+    fun observeFilteredTotalsByTags(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        noteKeyword: String?,
+        tagIds: List<Long>,
+        accountMode: Int,
+        accountId: Long?,
+        type: String?,
+    ): Flow<WindowTotalsRow>
 
     /** 统计挂在一组标签下的交易数（删除影响面提示）。 */
     @Query("SELECT COUNT(*) FROM transactions WHERE tag_id IN (:tagIds)")

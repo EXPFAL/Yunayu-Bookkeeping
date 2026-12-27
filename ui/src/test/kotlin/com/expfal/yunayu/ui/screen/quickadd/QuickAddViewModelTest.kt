@@ -8,6 +8,7 @@ import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.DuplicateTagNameException
 import com.expfal.yunayu.domain.model.IncomeTags
 import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
+import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TagDeleteImpact
@@ -29,6 +30,7 @@ import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,6 +75,58 @@ class QuickAddViewModelTest {
         assertEquals(5L, parseAmountToCents("0.05"))
         assertNull(parseAmountToCents("12.345"))
         assertNull(parseAmountToCents("12345678901234567890"))
+        assertEquals(2000L, resolvedAmountCents("12+8"))
+        assertEquals(1650L, resolvedAmountCents("20-3.5"))
+        assertNull(resolvedAmountCents("3-5"))
+    }
+
+    @Test
+    fun `applyTemplate drops missing tag and account and reloads tags when type changes`() = runTest {
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(tag(1L, "生活"), tag(8L, "收入"))
+            childrenByParent = mapOf(
+                1L to listOf(tag(2L, "餐饮", parentId = 1L)),
+                8L to listOf(tag(9L, "兼职", parentId = 8L)),
+            )
+        }
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(id = 5L, name = "微信"))
+        }
+        val viewModel = viewModel(tagRepo, FakeTransactionRepository(), accountRepo = accountRepo)
+        runCurrent()
+
+        viewModel.applyTemplate(
+            QuickAddTemplate(
+                id = 1L,
+                name = "午饭",
+                amountCents = 1_200L,
+                type = TransactionType.EXPENSE,
+                tagId = 2L,
+                accountId = 5L,
+                note = "午饭",
+            ),
+        )
+        runCurrent()
+        assertEquals(TransactionType.EXPENSE, viewModel.uiState.value.transactionType)
+        assertEquals(2L, viewModel.uiState.value.selectedTagId)
+        assertEquals(5L, viewModel.uiState.value.selectedAccountId)
+
+        viewModel.applyTemplate(
+            QuickAddTemplate(
+                id = 2L,
+                name = "兼职",
+                amountCents = 5_000L,
+                type = TransactionType.INCOME,
+                tagId = 99L,
+                accountId = 77L,
+                note = "兼职",
+            ),
+        )
+        runCurrent()
+        assertEquals(TransactionType.INCOME, viewModel.uiState.value.transactionType)
+        // 原模板标签 99L 已失效：释放 tagChosenByUser，切类型后自动回填可用推荐标签 9L
+        assertEquals(9L, viewModel.uiState.value.selectedTagId)
+        assertNull(viewModel.uiState.value.selectedAccountId)
     }
 
     @Test
@@ -1313,6 +1367,7 @@ class QuickAddViewModelTest {
             recordTransferUseCase = RecordTransferUseCase(transferRepo),
             suggestTagsFromNoteUseCase = SuggestTagsFromNoteUseCase(nlParser, tagRepo),
             monthlyBudgetEngine = monthlyBudgetEngine,
+            templateRepository = FakeQuickAddTemplateRepository(),
         )
         vm.refreshSuggestedTags()
         return vm
@@ -1482,6 +1537,8 @@ class QuickAddViewModelTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
+            type: com.expfal.yunayu.domain.model.TransactionType?,
+            uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
@@ -1562,6 +1619,19 @@ class QuickAddViewModelTest {
             generateGate?.let { return it.await() }
             return generateResult
         }
+    }
+}
+
+private class FakeQuickAddTemplateRepository : com.expfal.yunayu.domain.repository.QuickAddTemplateRepository {
+    private val templates = kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.expfal.yunayu.domain.model.QuickAddTemplate>())
+    override fun observeAll() = templates
+    override suspend fun upsert(template: com.expfal.yunayu.domain.model.QuickAddTemplate): Long {
+        val id = if (template.id == 0L) (templates.value.maxOfOrNull { it.id } ?: 0L) + 1 else template.id
+        templates.value = templates.value.filterNot { it.id == id } + template.copy(id = id)
+        return id
+    }
+    override suspend fun delete(id: Long) {
+        templates.value = templates.value.filterNot { it.id == id }
     }
 }
 

@@ -7,6 +7,8 @@ import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountFilter
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Tag
+import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.domain.model.WindowTotals
 import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
@@ -73,6 +75,9 @@ data class TransactionManageUiState(
     val timeRange: TimeFilter = TimeFilter.THIS_MONTH,
     val customWindow: Pair<Long, Long>? = null,
     val selectedTagIds: Set<Long> = emptySet(),
+    val typeFilter: TransactionType? = null,
+    val uncategorizedOnly: Boolean = false,
+    val filterTotals: WindowTotals = WindowTotals(0L, 0L),
     val keyword: String = "",
     val accounts: List<Account> = emptyList(),
     val accountFilter: AccountFilter = AccountFilter.All,
@@ -102,6 +107,8 @@ private data class FilterParams(
     val tagIds: Set<Long>,
     val accountFilter: AccountFilter,
     val customWindow: Pair<Long, Long>?,
+    val typeFilter: TransactionType?,
+    val uncategorizedOnly: Boolean,
 )
 
 /** 收支管理：以界面状态为筛选来源，只订阅当前标签页。 */
@@ -150,6 +157,7 @@ class TransactionManageViewModel @Inject constructor(
                 timeRange = TimeFilter.CUSTOM,
                 customWindow = startMs to endMs,
                 selectedTagIds = tagIds,
+                uncategorizedOnly = false,
                 keyword = "",
                 accountFilter = AccountFilter.All,
             )
@@ -160,13 +168,47 @@ class TransactionManageViewModel @Inject constructor(
     fun toggleTagSelection(tagId: Long) {
         _uiState.update {
             val ids = it.selectedTagIds
-            it.copy(selectedTagIds = if (tagId in ids) ids - tagId else ids + tagId)
+            it.copy(
+                selectedTagIds = if (tagId in ids) ids - tagId else ids + tagId,
+                uncategorizedOnly = false,
+            )
         }
     }
 
     /** 清空标签筛选。 */
     fun clearTagSelection() {
         _uiState.update { it.copy(selectedTagIds = emptySet()) }
+    }
+
+    /** 切换收支类型筛选；`null` 表示全部。 */
+    fun selectTypeFilter(type: TransactionType?) {
+        _uiState.update { it.copy(typeFilter = type) }
+    }
+
+    /** 切换「未分类」快捷筛选，并与标签多选互斥。 */
+    fun toggleUncategorizedOnly() {
+        _uiState.update {
+            val next = !it.uncategorizedOnly
+            it.copy(
+                uncategorizedOnly = next,
+                selectedTagIds = if (next) emptySet() else it.selectedTagIds,
+            )
+        }
+    }
+
+    /** 应用用户自选的闭区间日期，内部转为本地半开时间窗。 */
+    fun applyCustomDateRange(startInclusive: LocalDate, endInclusive: LocalDate) {
+        val start = minOf(startInclusive, endInclusive)
+        val end = maxOf(startInclusive, endInclusive)
+        val zone = ZoneId.systemDefault()
+        val startMs = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endMs = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        _uiState.update {
+            it.copy(
+                timeRange = TimeFilter.CUSTOM,
+                customWindow = startMs to endMs,
+            )
+        }
     }
 
     /** 更新备注关键词（经防抖后触发重查）。 */
@@ -275,7 +317,15 @@ class TransactionManageViewModel @Inject constructor(
     private fun observeRows() {
         viewModelScope.launch {
             val filters = uiState.map {
-                FilterParams(it.tab, it.timeRange, it.selectedTagIds, it.accountFilter, it.customWindow)
+                FilterParams(
+                    it.tab,
+                    it.timeRange,
+                    it.selectedTagIds,
+                    it.accountFilter,
+                    it.customWindow,
+                    it.typeFilter,
+                    it.uncategorizedOnly,
+                )
             }.distinctUntilChanged()
             val keywords = uiState.map { it.keyword }.distinctUntilChanged()
                 .debounce { if (it.isBlank()) 0L else KEYWORD_DEBOUNCE_MILLIS }
@@ -292,16 +342,34 @@ class TransactionManageViewModel @Inject constructor(
                         if (params.tab == ManageTab.TRANSFERS) {
                             collectTransfers(start, end, limit)
                         } else {
-                            transactionRepository.observeFiltered(
-                                start,
-                                end,
-                                params.tagIds.toList(),
-                                keyword,
-                                params.accountFilter,
-                                limit + 1,
-                            ).collect { rows ->
+                            combine(
+                                transactionRepository.observeFiltered(
+                                    start,
+                                    end,
+                                    params.tagIds.toList(),
+                                    keyword,
+                                    params.accountFilter,
+                                    limit + 1,
+                                    params.typeFilter,
+                                    params.uncategorizedOnly,
+                                ),
+                                transactionRepository.observeFilteredTotals(
+                                    start,
+                                    end,
+                                    params.tagIds.toList(),
+                                    keyword,
+                                    params.accountFilter,
+                                    params.typeFilter,
+                                    params.uncategorizedOnly,
+                                ),
+                            ) { rows, totals -> rows to totals }.collect { (rows, totals) ->
                                 _uiState.update {
-                                    it.copy(loading = false, transactions = rows.take(limit), hasMore = rows.size > limit)
+                                    it.copy(
+                                        loading = false,
+                                        transactions = rows.take(limit),
+                                        hasMore = rows.size > limit,
+                                        filterTotals = totals,
+                                    )
                                 }
                             }
                         }

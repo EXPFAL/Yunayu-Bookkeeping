@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.domain.model.NlAuthHeaderMode
 
 /**
  * 「API 设置」全屏：查看/修改在线 NL 解析 API 端点、模型与密钥，并支持测试连接。
@@ -86,6 +88,8 @@ fun ApiSettingsScreen(
                 EndpointField(uiState.baseUrlText, viewModel::onBaseUrlChange)
                 ModelField(uiState.modelText, viewModel::onModelChange)
                 ApiKeyField(uiState.apiKeyText, viewModel::onApiKeyChange)
+                AuthHeaderField(uiState.authHeaderMode, viewModel::onAuthHeaderModeChange)
+                MaxTokensField(uiState.maxCompletionTokensText, viewModel::onMaxCompletionTokensChange)
                 HintText()
                 ActionRow(
                     saving = uiState.saving,
@@ -144,11 +148,47 @@ private fun ApiKeyField(value: String, onValueChange: (String) -> Unit) {
     )
 }
 
+@Composable
+private fun AuthHeaderField(mode: NlAuthHeaderMode, onChange: (NlAuthHeaderMode) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("认证头", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = mode == NlAuthHeaderMode.BOTH,
+                onClick = { onChange(NlAuthHeaderMode.BOTH) },
+                label = { Text("两者") },
+            )
+            FilterChip(
+                selected = mode == NlAuthHeaderMode.BEARER,
+                onClick = { onChange(NlAuthHeaderMode.BEARER) },
+                label = { Text("Bearer") },
+            )
+            FilterChip(
+                selected = mode == NlAuthHeaderMode.API_KEY,
+                onClick = { onChange(NlAuthHeaderMode.API_KEY) },
+                label = { Text("api-key") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MaxTokensField(value: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text("max_completion_tokens") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
 /** 一行说明文案：配置保存在本机，未填写时回退构建默认。 */
 @Composable
 private fun HintText() {
     Text(
-        "配置保存在本机，未填写时回退构建默认。",
+        "配置保存在本机，密钥加密存储；未填写时回退构建默认。测试连接不会改写已保存配置。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

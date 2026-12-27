@@ -53,12 +53,21 @@ internal fun EditEntryLayout(
     saveFailed: Boolean,
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onEvaluate: () -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
     fields: @Composable () -> Unit,
 ) {
     LedgerEntryLayout(
-        numberPad = { NumberPad(onDigit = onDigit, onDelete = onDelete) },
+        numberPad = {
+            NumberPad(
+                onDigit = onDigit,
+                onDelete = onDelete,
+                onOperator = onOperator,
+                onEvaluate = onEvaluate,
+            )
+        },
         actions = {
             Spacer(Modifier.height(12.dp))
             EditActionsRow(saving, onSave, onCancel)

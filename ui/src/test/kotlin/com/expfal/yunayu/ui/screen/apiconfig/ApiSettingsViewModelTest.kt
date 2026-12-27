@@ -97,7 +97,7 @@ class ApiSettingsViewModelTest {
     }
 
     @Test
-    fun `test connection saves current input then reports success`() = runTest {
+    fun `test connection uses current input without saving`() = runTest {
         val repo = FakeNlApiConfigRepository()
         val parser = FakeNlTransactionParser().apply { generateResult = "ok" }
         val viewModel = ApiSettingsViewModel(repo, parser)
@@ -109,10 +109,14 @@ class ApiSettingsViewModelTest {
         viewModel.testConnection()
         runCurrent()
 
-        assertEquals(listOf(NlApiConfig("https://api.example.com", "model-a", "sk-key")), repo.saved)
+        assertTrue(repo.saved.isEmpty())
         assertEquals(TestConnectionState.Success, viewModel.uiState.value.testState)
-        assertTrue(viewModel.uiState.value.saved)
+        assertFalse(viewModel.uiState.value.saved)
         assertEquals(listOf("Reply with a single word: ok" to "ping"), parser.generateCalls)
+        assertEquals(
+            NlApiConfig("https://api.example.com", "model-a", "sk-key"),
+            parser.lastConfig,
+        )
     }
 
     @Test
@@ -134,11 +138,10 @@ class ApiSettingsViewModelTest {
         val viewModel = ApiSettingsViewModel(repo, parser)
         runCurrent()
 
-        // 三字段均为空：测试连接先落盘空配置，失败后回滚恢复测试前空配置
         viewModel.testConnection()
         runCurrent()
 
-        assertEquals(listOf(NlApiConfig("", "", ""), NlApiConfig("", "", "")), repo.saved)
+        assertTrue(repo.saved.isEmpty())
         assertEquals(TestConnectionState.Failed("密钥/端点未配置或网络异常"), viewModel.uiState.value.testState)
     }
 
@@ -155,7 +158,7 @@ class ApiSettingsViewModelTest {
     }
 
     @Test
-    fun `test connection failure rolls back previous config`() = runTest {
+    fun `test connection failure does not rewrite saved config`() = runTest {
         val repo = FakeNlApiConfigRepository().apply {
             loadResult = NlApiConfig("https://old.example.com", "old-model", "old-key")
         }
@@ -169,13 +172,7 @@ class ApiSettingsViewModelTest {
         viewModel.testConnection()
         runCurrent()
 
-        assertEquals(
-            listOf(
-                NlApiConfig("https://new.example.com", "new-model", "new-key"),
-                NlApiConfig("https://old.example.com", "old-model", "old-key"),
-            ),
-            repo.saved,
-        )
+        assertTrue(repo.saved.isEmpty())
         assertEquals(TestConnectionState.Failed("密钥/端点未配置或网络异常"), viewModel.uiState.value.testState)
         assertFalse(viewModel.uiState.value.saved)
     }
@@ -231,6 +228,7 @@ class ApiSettingsViewModelTest {
         var generateError: Throwable? = null
         var generateGate: CompletableDeferred<Unit>? = null
         val generateCalls = mutableListOf<Pair<String, String>>()
+        var lastConfig: NlApiConfig? = null
 
         override suspend fun isAvailable(): Boolean = available
 
@@ -239,6 +237,15 @@ class ApiSettingsViewModelTest {
             generateGate?.await()
             generateError?.let { throw it }
             return generateResult
+        }
+
+        override suspend fun generate(
+            systemInstruction: String,
+            userText: String,
+            config: NlApiConfig,
+        ): String? {
+            lastConfig = config
+            return generate(systemInstruction, userText)
         }
     }
 }

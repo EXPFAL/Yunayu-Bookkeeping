@@ -32,16 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.ui.component.AmountExpressionDisplay
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
 import com.expfal.yunayu.ui.component.LedgerNoteField
-import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatTime
-import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /** 「转账编辑」全屏：金额 / 转出转入 / 备注 / 发生时间。 */
@@ -118,15 +116,12 @@ fun EditTransferScreen(
                         saveFailed = uiState.saveFailed,
                         onDigit = viewModel::onDigit,
                         onDelete = viewModel::onDelete,
+                        onOperator = viewModel::onOperator,
+                        onEvaluate = viewModel::onEvaluate,
                         onSave = viewModel::onSave,
                         onCancel = onBack,
                     ) {
-                        Text(
-                            text = "¥ " + formatCents(parseAmountToCents(uiState.amountText) ?: 0L),
-                            style = MaterialTheme.typography.displayLarge,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        AmountExpressionDisplay(amountText = uiState.amountText)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text("转出", style = MaterialTheme.typography.labelMedium)
                         AccountPickRow(

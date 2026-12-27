@@ -228,6 +228,26 @@ class TransactionRepositoryImplTest {
     }
 
     @Test
+    fun `observeFiltered passes type and uncategorized flag to non-tag query`() = runTest {
+        val dao = FakeTransactionDao()
+        val repository = TransactionRepositoryImpl(dao, FakeAccountDao())
+
+        repository.observeFiltered(
+            null,
+            null,
+            emptyList(),
+            null,
+            AccountFilter.All,
+            type = TransactionType.INCOME,
+            uncategorizedOnly = true,
+        ).first()
+
+        assertEquals("INCOME", dao.filteredCalls.single().type)
+        assertEquals(1, dao.filteredCalls.single().uncategorizedOnly)
+        assertTrue(dao.filteredByTagsCalls.isEmpty())
+    }
+
+    @Test
     fun `observeUncategorizedCount delegates to dao`() = runTest {
         val dao = FakeTransactionDao().apply { uncategorizedCountFlow = flowOf(7) }
         val repository = TransactionRepositoryImpl(dao, FakeAccountDao())

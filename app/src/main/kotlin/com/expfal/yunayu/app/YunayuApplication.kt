@@ -2,8 +2,10 @@ package com.expfal.yunayu.app
 
 import android.app.Application
 import android.util.Log
+import com.expfal.yunayu.app.notify.SubscriptionReminderNotifyWorker
 import com.expfal.yunayu.app.notify.WeeklyReportNotifyWorker
 import com.expfal.yunayu.domain.report.EnsureReportsUseCase
+import com.expfal.yunayu.domain.repository.NlApiConfigRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.EnsureAccountsUseCase
 import com.expfal.yunayu.domain.usecase.EnsureExpenseTagsUseCase
@@ -36,13 +38,18 @@ class YunayuApplication : Application() {
     @Inject
     lateinit var ensureAccountsUseCase: EnsureAccountsUseCase
 
+    @Inject
+    lateinit var nlApiConfigRepository: NlApiConfigRepository
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         // 轻量校验可立即跑；报告补生成与种子写入延后，降低冷启动尖峰抢首帧
         verifyDatabase()
+        migrateApiKey()
         WeeklyReportNotifyWorker.schedule(this)
+        SubscriptionReminderNotifyWorker.schedule(this)
         applicationScope.launch {
             delay(COLD_START_DEFER_MS)
             ensureIncomeTags()
@@ -61,6 +68,14 @@ class YunayuApplication : Application() {
             }.onFailure { error ->
                 Log.e(TAG, "Room 初始化失败", error)
             }
+        }
+    }
+
+    /** 启动时把明文 API Key 迁到 Keystore 密文。 */
+    private fun migrateApiKey() {
+        applicationScope.launch {
+            runCatching { nlApiConfigRepository.load() }
+                .onFailure { Log.e(API_KEY_TAG, "API Key 迁移失败", it) }
         }
     }
 
@@ -106,6 +121,7 @@ class YunayuApplication : Application() {
         private const val INCOME_TAGS_TAG = "YunayuIncomeTags"
         private const val EXPENSE_TAGS_TAG = "YunayuExpenseTags"
         private const val ACCOUNTS_TAG = "YunayuAccounts"
+        private const val API_KEY_TAG = "YunayuApiKey"
 
         /** 首帧后再跑重任务的缓冲（毫秒）。 */
         private const val COLD_START_DEFER_MS = 400L

@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -33,6 +35,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,11 +54,16 @@ import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.AccountFilter
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Tag
+import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.domain.model.WindowTotals
 import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.component.TransactionRow
 import com.expfal.yunayu.ui.screen.organize.OrganizeScreen
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatTime
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 /**
  * 「收支管理」全屏：顶部时间 / 账户 / 标签 / 备注四组筛选，下方交易列表，行尾删除入口。
@@ -76,6 +84,7 @@ fun TransactionManageScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showTagSheet by remember { mutableStateOf(false) }
+    var showDateRangePicker by remember { mutableStateOf(false) }
     var showOrganize by remember { mutableStateOf(false) }
     var editingTransactionId by remember { mutableStateOf(initialEditTransactionId) }
     var editingTransferId by remember { mutableStateOf<Long?>(null) }
@@ -126,10 +135,21 @@ fun TransactionManageScreen(
                 onShowOrganize = { showOrganize = true },
                 onOpenTagSheet = { showTagSheet = true },
                 onDismissTagSheet = { showTagSheet = false },
+                onOpenDateRange = { showDateRangePicker = true },
                 onEditTransaction = { editingTransactionId = it },
                 onEditTransfer = { editingTransferId = it },
             )
         }
+    }
+
+    if (showDateRangePicker) {
+        CustomDateRangeDialog(
+            onConfirm = { start, end ->
+                viewModel.applyCustomDateRange(start, end)
+                showDateRangePicker = false
+            },
+            onDismiss = { showDateRangePicker = false },
+        )
     }
 }
 
@@ -139,10 +159,11 @@ private fun ManageTabContent(
     uiState: TransactionManageUiState,
     viewModel: TransactionManageViewModel,
     onOpenTagSheet: () -> Unit,
+    onOpenDateRange: () -> Unit,
     onEditTransaction: (Long) -> Unit,
     onEditTransfer: (Long) -> Unit,
 ) {
-    TimeFilterRow(uiState.timeRange, viewModel::selectTimeRange)
+    TimeFilterRow(uiState.timeRange, viewModel::selectTimeRange, onOpenDateRange)
     Spacer(Modifier.height(8.dp))
     val loadMore = if (uiState.hasMore) viewModel::loadMore else null
     if (uiState.tab == ManageTab.TRANSFERS) {
@@ -159,13 +180,19 @@ private fun ManageTabContent(
     } else {
         FilterSection(
             selectedTagIds = uiState.selectedTagIds,
+            typeFilter = uiState.typeFilter,
+            uncategorizedOnly = uiState.uncategorizedOnly,
             keyword = uiState.keyword,
             accounts = uiState.accounts,
             accountFilter = uiState.accountFilter,
             onAccountFilterSelect = viewModel::selectAccountFilter,
+            onTypeFilterSelect = viewModel::selectTypeFilter,
+            onToggleUncategorized = viewModel::toggleUncategorizedOnly,
             onOpenTagSheet = onOpenTagSheet,
             onKeywordChange = viewModel::onKeywordChange,
         )
+        Spacer(Modifier.height(8.dp))
+        FilterTotalsRow(uiState.filterTotals)
         Spacer(Modifier.height(12.dp))
         when {
             uiState.loading -> LoadingState()
@@ -192,6 +219,7 @@ private fun TransactionManageContent(
     onShowOrganize: () -> Unit,
     onOpenTagSheet: () -> Unit,
     onDismissTagSheet: () -> Unit,
+    onOpenDateRange: () -> Unit,
     onEditTransaction: (Long) -> Unit,
     onEditTransfer: (Long) -> Unit,
 ) {
@@ -240,6 +268,7 @@ private fun TransactionManageContent(
                 uiState = uiState,
                 viewModel = viewModel,
                 onOpenTagSheet = onOpenTagSheet,
+                onOpenDateRange = onOpenDateRange,
                 onEditTransaction = onEditTransaction,
                 onEditTransfer = onEditTransfer,
             )
@@ -305,6 +334,7 @@ private fun OrganizeAction(
 private fun TimeFilterRow(
     timeRange: TimeFilter,
     onTimeRangeSelect: (TimeFilter) -> Unit,
+    onOpenDateRange: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -317,19 +347,25 @@ private fun TimeFilterRow(
                 label = { Text(filter.label()) },
             )
         }
-        if (timeRange == TimeFilter.CUSTOM) {
-            FilterChip(selected = true, onClick = {}, label = { Text("报告时段") })
-        }
+        FilterChip(
+            selected = timeRange == TimeFilter.CUSTOM,
+            onClick = onOpenDateRange,
+            label = { Text(if (timeRange == TimeFilter.CUSTOM) "自选日期" else "自选") },
+        )
     }
 }
 
 @Composable
 private fun FilterSection(
     selectedTagIds: Set<Long>,
+    typeFilter: TransactionType?,
+    uncategorizedOnly: Boolean,
     keyword: String,
     accounts: List<Account>,
     accountFilter: AccountFilter,
     onAccountFilterSelect: (AccountFilter) -> Unit,
+    onTypeFilterSelect: (TransactionType?) -> Unit,
+    onToggleUncategorized: () -> Unit,
     onOpenTagSheet: () -> Unit,
     onKeywordChange: (String) -> Unit,
 ) {
@@ -340,11 +376,36 @@ private fun FilterSection(
             onSelect = onAccountFilterSelect,
         )
         Spacer(Modifier.height(8.dp))
-        FilterChip(
-            selected = selectedTagIds.isNotEmpty(),
-            onClick = onOpenTagSheet,
-            label = { Text(if (selectedTagIds.isEmpty()) "标签" else "标签（${selectedTagIds.size}）") },
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = typeFilter == null,
+                onClick = { onTypeFilterSelect(null) },
+                label = { Text("全部类型") },
+            )
+            FilterChip(
+                selected = typeFilter == TransactionType.EXPENSE,
+                onClick = { onTypeFilterSelect(TransactionType.EXPENSE) },
+                label = { Text("支出") },
+            )
+            FilterChip(
+                selected = typeFilter == TransactionType.INCOME,
+                onClick = { onTypeFilterSelect(TransactionType.INCOME) },
+                label = { Text("收入") },
+            )
+            FilterChip(
+                selected = uncategorizedOnly,
+                onClick = onToggleUncategorized,
+                label = { Text("未分类") },
+            )
+            FilterChip(
+                selected = selectedTagIds.isNotEmpty(),
+                onClick = onOpenTagSheet,
+                label = { Text(if (selectedTagIds.isEmpty()) "标签" else "标签（${selectedTagIds.size}）") },
+            )
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = keyword,
@@ -648,8 +709,51 @@ private fun EmptyState(hasActiveFilter: Boolean) {
 private fun hasActiveFilter(uiState: TransactionManageUiState): Boolean =
     uiState.timeRange != TimeFilter.ALL ||
         uiState.selectedTagIds.isNotEmpty() ||
+        uiState.uncategorizedOnly ||
+        uiState.typeFilter != null ||
         uiState.keyword.isNotBlank() ||
         uiState.accountFilter != AccountFilter.All
+
+@Composable
+private fun FilterTotalsRow(totals: WindowTotals) {
+    val net = totals.incomeCents - totals.expenseCents
+    Text(
+        text = "收入 ¥${formatCents(totals.incomeCents)}  ·  支出 ¥${formatCents(totals.expenseCents)}  ·  净 ¥${formatCents(net)}",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomDateRangeDialog(
+    onConfirm: (LocalDate, LocalDate) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val pickerState = rememberDateRangePickerState()
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val startMs = pickerState.selectedStartDateMillis
+                    val endMs = pickerState.selectedEndDateMillis ?: startMs
+                    if (startMs != null && endMs != null) {
+                        onConfirm(startMs.toUtcLocalDate(), endMs.toUtcLocalDate())
+                    }
+                },
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    ) {
+        DateRangePicker(state = pickerState, modifier = Modifier.height(420.dp))
+    }
+}
+
+private fun Long.toUtcLocalDate(): LocalDate =
+    Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
 /** 时间筛选维度展示文案。 */
 private fun TimeFilter.label(): String = when (this) {
@@ -657,5 +761,5 @@ private fun TimeFilter.label(): String = when (this) {
     TimeFilter.LAST_7_DAYS -> "近7天"
     TimeFilter.LAST_30_DAYS -> "近30天"
     TimeFilter.THIS_MONTH -> "本月"
-    TimeFilter.CUSTOM -> "报告时段"
+    TimeFilter.CUSTOM -> "自选日期"
 }

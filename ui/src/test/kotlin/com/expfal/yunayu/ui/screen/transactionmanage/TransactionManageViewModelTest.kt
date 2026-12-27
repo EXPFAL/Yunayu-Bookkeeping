@@ -118,6 +118,78 @@ class TransactionManageViewModelTest {
     }
 
     @Test
+    fun `type filter and totals propagate to state and repository`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            totalsFlow = flowOf(WindowTotals(incomeCents = 50_000L, expenseCents = 12_300L))
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        assertEquals(WindowTotals(50_000L, 12_300L), vm.uiState.value.filterTotals)
+
+        vm.selectTypeFilter(TransactionType.EXPENSE)
+        runCurrent()
+        assertEquals(TransactionType.EXPENSE, txRepo.observeFilteredCalls.last().type)
+
+        vm.selectTypeFilter(TransactionType.INCOME)
+        runCurrent()
+        assertEquals(TransactionType.INCOME, txRepo.observeFilteredCalls.last().type)
+
+        vm.selectTypeFilter(null)
+        runCurrent()
+        assertNull(txRepo.observeFilteredCalls.last().type)
+    }
+
+    @Test
+    fun `uncategorized filter is mutually exclusive with selected tags`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val vm = viewModel(txRepo)
+        settle()
+
+        vm.toggleTagSelection(7L)
+        runCurrent()
+        assertEquals(setOf(7L), vm.uiState.value.selectedTagIds)
+        assertFalse(vm.uiState.value.uncategorizedOnly)
+
+        vm.toggleUncategorizedOnly()
+        runCurrent()
+        assertTrue(vm.uiState.value.uncategorizedOnly)
+        assertTrue(vm.uiState.value.selectedTagIds.isEmpty())
+        assertTrue(txRepo.observeFilteredCalls.last().uncategorizedOnly)
+        assertEquals(emptyList<Long>(), txRepo.observeFilteredCalls.last().tagIds)
+
+        vm.toggleTagSelection(9L)
+        runCurrent()
+        assertFalse(vm.uiState.value.uncategorizedOnly)
+        assertEquals(setOf(9L), vm.uiState.value.selectedTagIds)
+        assertFalse(txRepo.observeFilteredCalls.last().uncategorizedOnly)
+    }
+
+    @Test
+    fun `applyCustomDateRange normalizes swapped dates and preserves current tab`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val vm = viewModel(txRepo)
+        settle()
+
+        vm.selectTab(ManageTab.TRANSFERS)
+        runCurrent()
+
+        val start = LocalDate.of(2026, 12, 10)
+        val end = LocalDate.of(2026, 12, 20)
+        vm.applyCustomDateRange(end, start)
+        runCurrent()
+
+        val zone = ZoneId.systemDefault()
+        assertEquals(ManageTab.TRANSFERS, vm.uiState.value.tab)
+        assertEquals(TimeFilter.CUSTOM, vm.uiState.value.timeRange)
+        assertEquals(
+            start.atStartOfDay(zone).toInstant().toEpochMilli() to
+                end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            vm.uiState.value.customWindow,
+        )
+    }
+
+    @Test
     fun `transfer tab stops transaction query and account rename does not restart transfer query`() = runTest {
         val repo = FakeTransactionRepository()
         val accounts = FakeAccountRepository()
@@ -195,6 +267,70 @@ class TransactionManageViewModelTest {
 
         assertEquals(emptyList<Long>(), txRepo.observeFilteredCalls.last().tagIds)
         assertTrue(vm.uiState.value.selectedTagIds.isEmpty())
+    }
+
+    @Test
+    fun `type and uncategorized filters pass through and stay exclusive with tags`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val vm = viewModel(txRepo)
+        settle()
+
+        vm.selectTypeFilter(TransactionType.EXPENSE)
+        vm.toggleUncategorizedOnly()
+        runCurrent()
+
+        val uncategorized = txRepo.observeFilteredCalls.last()
+        assertEquals(TransactionType.EXPENSE, uncategorized.type)
+        assertTrue(uncategorized.uncategorizedOnly)
+        assertEquals(emptyList<Long>(), uncategorized.tagIds)
+
+        vm.toggleTagSelection(9L)
+        runCurrent()
+        val tagged = txRepo.observeFilteredCalls.last()
+        assertEquals(listOf(9L), tagged.tagIds)
+        assertFalse(tagged.uncategorizedOnly)
+    }
+
+    @Test
+    fun `custom date range maps inclusive local dates to half-open window`() = runTest {
+        val txRepo = FakeTransactionRepository()
+        val vm = viewModel(txRepo)
+        settle()
+
+        val start = LocalDate.of(2026, 3, 1)
+        val end = LocalDate.of(2026, 3, 3)
+        vm.applyCustomDateRange(start, end)
+        runCurrent()
+
+        val zone = ZoneId.systemDefault()
+        val call = txRepo.observeFilteredCalls.last()
+        assertEquals(TimeFilter.CUSTOM, vm.uiState.value.timeRange)
+        assertEquals(start.atStartOfDay(zone).toInstant().toEpochMilli(), call.startInclusiveMs)
+        assertEquals(end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), call.endExclusiveMs)
+    }
+
+    @Test
+    fun `custom date range keeps transfer tab`() = runTest {
+        val vm = viewModel(FakeTransactionRepository())
+        settle()
+        vm.selectTab(ManageTab.TRANSFERS)
+        runCurrent()
+        vm.applyCustomDateRange(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 3))
+        runCurrent()
+        assertEquals(ManageTab.TRANSFERS, vm.uiState.value.tab)
+        assertEquals(TimeFilter.CUSTOM, vm.uiState.value.timeRange)
+    }
+
+    @Test
+    fun `filter totals come from repository aggregate not the loaded page`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            totalsFlow = flowOf(WindowTotals(incomeCents = 8_000L, expenseCents = 3_000L))
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        assertEquals(8_000L, vm.uiState.value.filterTotals.incomeCents)
+        assertEquals(3_000L, vm.uiState.value.filterTotals.expenseCents)
     }
 
     @Test
@@ -610,6 +746,7 @@ class TransactionManageViewModelTest {
     private class FakeTransactionRepository : TransactionRepository {
 
         val observeFilteredCalls = mutableListOf<FilterArgs>()
+        var totalsFlow: Flow<WindowTotals> = flowOf(WindowTotals(0L, 0L))
         val limits = mutableListOf<Int>()
         val filteredFlow = MutableStateFlow<List<RecentTransaction>>(emptyList())
         var filteredError: Throwable? = null
@@ -655,12 +792,32 @@ class TransactionManageViewModelTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
+            type: com.expfal.yunayu.domain.model.TransactionType?,
+            uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> {
-            observeFilteredCalls += FilterArgs(startInclusiveMs, endExclusiveMs, tagIds, noteKeyword, accountFilter)
+            observeFilteredCalls += FilterArgs(
+                startInclusiveMs,
+                endExclusiveMs,
+                tagIds,
+                noteKeyword,
+                accountFilter,
+                type,
+                uncategorizedOnly,
+            )
             limits += limit
             filteredError?.let { error -> return flow { throw error } }
             return filteredFlow
         }
+
+        override fun observeFilteredTotals(
+            startInclusiveMs: Long?,
+            endExclusiveMs: Long?,
+            tagIds: List<Long>,
+            noteKeyword: String?,
+            accountFilter: AccountFilter,
+            type: com.expfal.yunayu.domain.model.TransactionType?,
+            uncategorizedOnly: Boolean,
+        ): Flow<WindowTotals> = totalsFlow
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
 
@@ -801,4 +958,6 @@ private data class FilterArgs(
     val tagIds: List<Long>,
     val noteKeyword: String?,
     val accountFilter: AccountFilter,
+    val type: com.expfal.yunayu.domain.model.TransactionType? = null,
+    val uncategorizedOnly: Boolean = false,
 )

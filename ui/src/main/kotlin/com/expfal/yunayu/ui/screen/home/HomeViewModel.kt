@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.repository.AccountRepository
+import com.expfal.yunayu.domain.repository.BackupReminderRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ data class HomeUiState(
     val heldByAccount: List<AccountBalance> = emptyList(),
     /** 账户余额观察已给出第一次结果（含失败降级）。在此之前首页不摆最近记录。 */
     val accountsReady: Boolean = false,
+    val showBackupReminder: Boolean = false,
 )
 
 /**
@@ -53,6 +55,7 @@ data class HomeUiState(
 class HomeViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val accountRepository: AccountRepository,
+    private val backupReminderRepository: BackupReminderRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -70,6 +73,16 @@ class HomeViewModel @Inject constructor(
         _events.trySend(HomeEvent.Saved(feedbackMessage))
     }
 
+    fun dismissBackupReminder() {
+        viewModelScope.launch {
+            runCatching { backupReminderRepository.dismissHomeHint() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.e(TAG, "Failed to dismiss backup reminder", throwable)
+                }
+        }
+    }
+
     /** 合并最近记录 / 持有资金 / 按账户余额为单一状态流。 */
     private fun observeHomeState() {
         viewModelScope.launch {
@@ -80,13 +93,18 @@ class HomeViewModel @Inject constructor(
                     .catchToFallback(0L, "Failed to observe held cents"),
                 accountRepository.observeBalances()
                     .catchToFallback(emptyList(), "Failed to observe held balances by account"),
-            ) { recent, heldCents, balances ->
+                backupReminderRepository.observeLastSuccessfulBackupAt()
+                    .catchToFallback(null, "Failed to observe last backup time"),
+                backupReminderRepository.observeHomeHintDismissed()
+                    .catchToFallback(true, "Failed to observe backup hint dismiss"),
+            ) { recent, heldCents, balances, lastBackupAt, hintDismissed ->
                 HomeUiState(
                     loading = false,
                     recent = recent,
                     heldCents = heldCents,
                     heldByAccount = balances,
                     accountsReady = true,
+                    showBackupReminder = BackupReminderRepository.isOverdue(lastBackupAt) && !hintDismissed,
                 )
             }.collect { emitted ->
                 _uiState.value = emitted

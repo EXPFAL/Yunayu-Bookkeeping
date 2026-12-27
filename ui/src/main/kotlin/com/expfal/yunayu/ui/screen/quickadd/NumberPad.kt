@@ -16,14 +16,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * 「3秒极速记账」自绘数字键盘：3 列网格，1-9 加底行 "." / "0" / 退格。
+ * 「3秒极速记账」自绘数字键盘：数字区加一行 `+` / `-` / `=`，便于拼单凑单。
  *
- * 无状态、纯回调，禁止任何 TextField；所有按键均走 [onDigit] / [onDelete]。
+ * 无状态、纯回调，禁止任何 TextField。
  */
 @Composable
 fun NumberPad(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onEvaluate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -49,6 +51,11 @@ fun NumberPad(
             NumberKey(text = ".", onClick = { onDigit('.') }, modifier = Modifier.weight(1f))
             NumberKey(text = "0", onClick = { onDigit('0') }, modifier = Modifier.weight(1f))
             NumberKey(text = "⌫", onClick = onDelete, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            NumberKey(text = "+", onClick = { onOperator('+') }, modifier = Modifier.weight(1f))
+            NumberKey(text = "-", onClick = { onOperator('-') }, modifier = Modifier.weight(1f))
+            NumberKey(text = "=", onClick = onEvaluate, modifier = Modifier.weight(1f))
         }
     }
 }

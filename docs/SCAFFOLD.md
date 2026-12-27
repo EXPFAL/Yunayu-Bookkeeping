@@ -866,6 +866,8 @@ interface SemesterBudgetEngine {
 - `versionName` 1.1.0 → 1.2.0（周预算余量、支出标签精简、本地生活方式洞察），`versionCode` 2 → 3。
 - `versionName` 1.2.0 → 1.3.0（记账热路径 / 备份加固 / 首页合流与体验打磨、Release R8），`versionCode` 3 → 4。
 - `versionName` 1.3.0 → 1.4.0（账户聚合观察 / 标签排序一致性 / 共用记账布局），`versionCode` 4 → 5。
+- `versionName` 1.4.0 → 1.4.1（通知运行时权限 / 订阅到期轻提醒），`versionCode` 5 → 6。
+- `versionName` 1.4.1 → 1.5.0（收支筛选汇总 / 键盘运算与模板 / 订阅 schema v11 / CSV 与备份提醒 / API Key 加密 / 主题），`versionCode` 6 → 7。
 
 ### 22.5 已知限制
 
@@ -1030,6 +1032,8 @@ interface SemesterBudgetEngine {
 - 报告详情：概览、双环比、预算块、可点分类、本地洞察卡、仅当有 `analysisText` 时显示 AI。
 - 分类下钻：`HomeScreen` → `TransactionManageScreen(initialStart/End/TagIds)` + `applyWindowFilter`。
 - `WeeklyReportNotifyWorker`：PeriodicWork 下周日提醒「本周消费复盘已更新」。
+- Android 13+ 首次进入 `MainActivity` 申请 `POST_NOTIFICATIONS`；未授权时 Worker 不投递。
+- `SubscriptionReminderNotifyWorker`：每日 10:00 调用 `CheckSubscriptionRemindersUseCase`，扣费日在 0–3 天内且未推送过则发轻通知。
 
 ---
 
@@ -1055,7 +1059,18 @@ interface SemesterBudgetEngine {
 ## 41. 1.1.0：备份、编辑时间/转账、去密钥 APK、CI
 
 - **签名**：`.gitignore` 忽略 `*.jks` / `*.keystore`；`scripts/backup-debug-keystore.*` 拷贝本机 debug 钥匙到 `Backups/`；CI Secret `YUNAYU_DEBUG_KEYSTORE_B64`；`YUNAYU_KEYSTORE_FILE` 可选注入 debug 签名。
-- **API Key**：`data/build.gradle.kts` 的 `BuildConfig.NL_API_KEY` 恒为空串，公开包只认「API 设置」DataStore。
-- **备份**：`LedgerBackup` + `LedgerBackupCodec` + `BackupRepository` 整库替换 JSON（不含 API Key）；菜单「备份与恢复」走 SAF。
+- **API Key**：`data/build.gradle.kts` 的 `BuildConfig.NL_API_KEY` 恒为空串，公开包只认「API 设置」DataStore。1.5.0 起 Key 经 Android Keystore 加密后写入 DataStore，启动时迁移旧明文。
+- **备份**：`LedgerBackup` + `LedgerBackupCodec` + `BackupRepository` 整库替换 JSON（不含 API Key）；菜单「备份与恢复」走 SAF。1.5.0 另提供 CSV 导出，并记录上次成功备份时间。
 - **编辑**：`UpdateTransactionUseCase` 双窗口标脏；转账 `getById`/`update` + `UpdateTransferUseCase` + `EditTransferScreen`。
 - **CI**：`.github/workflows/ci.yml` — main PR/push 跑 `test`+`ktlintCheck`；`v*` tag 打 APK 并发 Release。
+
+---
+
+## 42. 1.5.0：筛选汇总、记账提效、订阅字段、导出与安全
+
+- **Room schema v11**：`subscriptions` 增加可空 `tag_id` / `default_account_id`；`MIGRATION_10_11` 用 `ALTER TABLE` 补列。备份 JSON 带上新字段，旧备份缺字段视为 null。`LedgerBackup.CURRENT_DB_VERSION` 对齐 11。
+- **订阅记账**：`PostSubscriptionChargeUseCase` 优先用订阅自选标签与默认账户，未选时仍回退「学习 → 订阅」和页面当场选账户。
+- **收支管理**：`observeFiltered` 增加类型与未分类条件；汇总走 SQL 聚合，不受 500 条分页影响。
+- **记账键盘**：`NumberPad` 增加 `+` / `-` / `=`，保存前求值两段运算；常用模板存 DataStore，只填表不落库。
+- **API**：连接测试用当前输入直调 parser，成功后仍由用户保存；认证头支持 Bearer / api-key / 两者；`max_completion_tokens` 默认 256。
+- **主题**：DataStore 记住跟随系统 / 浅色 / 深色。
