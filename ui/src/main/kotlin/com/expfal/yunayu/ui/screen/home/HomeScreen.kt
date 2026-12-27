@@ -8,13 +8,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -59,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.domain.model.ThemeMode
 import com.expfal.yunayu.ui.screen.accountmanage.AccountManageScreen
 import com.expfal.yunayu.ui.screen.apiconfig.ApiSettingsScreen
 import com.expfal.yunayu.ui.screen.backup.BackupScreen
@@ -73,6 +79,7 @@ import com.expfal.yunayu.ui.screen.report.ReportViewModel
 import com.expfal.yunayu.ui.screen.subscription.SubscriptionManageScreen
 import com.expfal.yunayu.ui.screen.tagmanage.TagManageScreen
 import com.expfal.yunayu.ui.screen.transactionmanage.TransactionManageScreen
+import com.expfal.yunayu.ui.theme.ThemeViewModel
 import kotlinx.coroutines.launch
 
 /** FAB 上边框与持有资金卡片下边框的间距。 */
@@ -128,6 +135,7 @@ fun HomeScreen(
     val budgetViewModel: MonthlyBudgetViewModel = viewModel()
     val homeViewModel: HomeViewModel = viewModel()
     val reportViewModel: ReportViewModel = viewModel()
+    val themeViewModel: ThemeViewModel = viewModel()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     // F3 修复：提升 listState 到 when 分发之外，跨全屏切换存活，避免返回时滚动位置丢失
@@ -250,6 +258,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                     homeViewModel = homeViewModel,
                     budgetViewModel = budgetViewModel,
+                    themeViewModel = themeViewModel,
                     drawerState = drawerState,
                     scope = scope,
                     listState = listState,
@@ -280,6 +289,7 @@ private fun HomeMainContent(
     modifier: Modifier,
     homeViewModel: HomeViewModel,
     budgetViewModel: MonthlyBudgetViewModel,
+    themeViewModel: ThemeViewModel,
     drawerState: androidx.compose.material3.DrawerState,
     scope: kotlinx.coroutines.CoroutineScope,
     listState: LazyListState,
@@ -290,6 +300,7 @@ private fun HomeMainContent(
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val budgetState by budgetViewModel.uiState.collectAsStateWithLifecycle()
+    val themeMode by themeViewModel.themeMode.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(homeViewModel) {
         homeViewModel.events.collect { event ->
@@ -306,6 +317,8 @@ private fun HomeMainContent(
         drawerState = drawerState,
         drawerContent = {
             HomeDrawerContent(
+                themeMode = themeMode,
+                onThemeModeChange = themeViewModel::setThemeMode,
                 onItemClick = { selectedFullScreen ->
                     onDrawerDestination(selectedFullScreen)
                     scope.launch { drawerState.close() }
@@ -341,6 +354,8 @@ private fun HomeMainContent(
                 onShowQuickAdd = onShowQuickAdd,
                 onShowBudgetSetup = onShowBudgetSetup,
                 onTransactionClick = onTransactionClick,
+                onDismissBackupReminder = homeViewModel::dismissBackupReminder,
+                onOpenBackup = { onDrawerDestination(FullScreen.BACKUP) },
             )
         }
     }
@@ -356,6 +371,8 @@ private fun HomeContent(
     onShowQuickAdd: () -> Unit,
     onShowBudgetSetup: () -> Unit,
     onTransactionClick: (Long) -> Unit,
+    onDismissBackupReminder: () -> Unit,
+    onOpenBackup: () -> Unit,
 ) {
     Column(
         modifier = modifier
@@ -375,6 +392,13 @@ private fun HomeContent(
             heldByAccount = homeState.heldByAccount,
         )
         QuickAddFabSlot(onShowQuickAdd = onShowQuickAdd)
+        if (homeState.showBackupReminder) {
+            BackupReminderHint(
+                onOpenBackup = onOpenBackup,
+                onDismiss = onDismissBackupReminder,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         if (!budgetState.loading && homeState.accountsReady) {
             if (!homeState.loading && homeState.recent.isEmpty()) {
                 FirstRunHint()
@@ -432,6 +456,33 @@ private fun RecentTransactionsSection(
     }
 }
 
+@Composable
+private fun BackupReminderHint(
+    onOpenBackup: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "超过 14 天未备份，建议导出一份账本。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onOpenBackup) { Text("去备份") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    }
+}
+
 /** 首次引导横幅：无任何交易记录时提示「点右侧 +，3 秒记一笔」，记下第一笔后随列表非空自动消失。 */
 @Composable
 private fun FirstRunHint(modifier: Modifier = Modifier) {
@@ -453,10 +504,12 @@ private fun FirstRunHint(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeDrawerContent(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onItemClick: (FullScreen) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ModalDrawerSheet(modifier = modifier.fillMaxWidth(0.45f)) {
+    ModalDrawerSheet(modifier = modifier.widthIn(min = 240.dp, max = 300.dp)) {
         Text(
             text = "功能菜单",
             style = MaterialTheme.typography.headlineSmall,
@@ -469,6 +522,31 @@ private fun HomeDrawerContent(
         DrawerEntry(Icons.Filled.Star, "标签管理") { onItemClick(FullScreen.TAG_MANAGE) }
         DrawerEntry(Icons.Filled.Share, "备份与恢复") { onItemClick(FullScreen.BACKUP) }
         DrawerEntry(Icons.Filled.Settings, "API 设置") { onItemClick(FullScreen.API_SETTINGS) }
+        Text(
+            text = "主题",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = themeMode == ThemeMode.SYSTEM,
+                onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                label = { Text("自动") },
+            )
+            FilterChip(
+                selected = themeMode == ThemeMode.LIGHT,
+                onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                label = { Text("浅色") },
+            )
+            FilterChip(
+                selected = themeMode == ThemeMode.DARK,
+                onClick = { onThemeModeChange(ThemeMode.DARK) },
+                label = { Text("深色") },
+            )
+        }
     }
 }
 

@@ -44,7 +44,12 @@ class SubscriptionManageViewModelTest {
                 sub(3L, "C", 12_000L, SubscriptionBillingCycle.YEARLY, active = false),
             )
         }
-        val viewModel = SubscriptionManageViewModel(repo, FakeAccountRepository(), postChargeUseCase(repo))
+        val viewModel = SubscriptionManageViewModel(
+            repo,
+            FakeAccountRepository(),
+            FakeTagRepository(),
+            postChargeUseCase(repo),
+        )
         runCurrent()
 
         val state = viewModel.uiState.value
@@ -69,7 +74,12 @@ class SubscriptionManageViewModelTest {
                 ),
             )
         }
-        val viewModel = SubscriptionManageViewModel(repo, FakeAccountRepository(), postChargeUseCase(repo))
+        val viewModel = SubscriptionManageViewModel(
+            repo,
+            FakeAccountRepository(),
+            FakeTagRepository(),
+            postChargeUseCase(repo),
+        )
         runCurrent()
 
         assertEquals(1, viewModel.uiState.value.dueCount)
@@ -83,7 +93,7 @@ class SubscriptionManageViewModelTest {
             sub(2L, "B", 600L, SubscriptionBillingCycle.YEARLY, active = true),
         )
         val accounts = FakeAccountRepository()
-        val viewModel = SubscriptionManageViewModel(repo, accounts, postChargeUseCase(repo))
+        val viewModel = SubscriptionManageViewModel(repo, accounts, FakeTagRepository(), postChargeUseCase(repo))
         runCurrent()
         viewModel.onSelectAccount(42L)
         viewModel.postAllDue()
@@ -94,6 +104,26 @@ class SubscriptionManageViewModelTest {
         assertEquals(listOf(42L, 42L), repo.expenses.map { it.accountId })
         assertEquals(42L, accounts.saved)
         assertFalse(viewModel.uiState.value.busy)
+    }
+
+    @Test
+    fun `posts with subscription default account instead of page selection`() = runTest {
+        val repo = FakeSubscriptionRepository()
+        repo.flow.value = listOf(
+            sub(1L, "A", 300L, SubscriptionBillingCycle.MONTHLY, active = true).copy(defaultAccountId = 7L),
+        )
+        val viewModel = SubscriptionManageViewModel(
+            repo,
+            FakeAccountRepository(),
+            FakeTagRepository(),
+            postChargeUseCase(repo),
+        )
+        runCurrent()
+        viewModel.onSelectAccount(42L)
+        viewModel.postCharge(1L)
+        repo.commit.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(7L), repo.expenses.map { it.accountId })
     }
 
     private fun sub(
@@ -114,25 +144,31 @@ class SubscriptionManageViewModelTest {
 
     private fun postChargeUseCase(repo: SubscriptionRepository) = PostSubscriptionChargeUseCase(
         repo,
-        object : TagRepository {
-            override fun observeChildren(parentId: Long?) = flowOf(emptyList<Tag>())
-            override fun observeAll() = flowOf(emptyList<Tag>())
-            override suspend fun getChildren(parentId: Long?) = emptyList<Tag>()
-            override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int) = emptyList<Tag>()
-            override suspend fun updateSortOrder(tags: List<Tag>) = Unit
-            override suspend fun addSubTag(parentId: Long, name: String, icon: String?) = 0L
-            override suspend fun addRootTag(name: String, icon: String?) = 0L
-            override suspend fun renameTag(tagId: Long, newName: String) = Unit
-            override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = error("unused")
-            override suspend fun deleteTag(tagId: Long) = Unit
-            override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
-        },
+        FakeTagRepository(),
+        FakeAccountRepository(),
     )
+
+    private class FakeTagRepository : TagRepository {
+        override fun observeChildren(parentId: Long?) = flowOf(emptyList<Tag>())
+        override fun observeAll() = flowOf(emptyList<Tag>())
+        override suspend fun getChildren(parentId: Long?) = emptyList<Tag>()
+        override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int) = emptyList<Tag>()
+        override suspend fun updateSortOrder(tags: List<Tag>) = Unit
+        override suspend fun addSubTag(parentId: Long, name: String, icon: String?) = 0L
+        override suspend fun addRootTag(name: String, icon: String?) = 0L
+        override suspend fun renameTag(tagId: Long, newName: String) = Unit
+        override suspend fun getDeleteImpact(tagId: Long): TagDeleteImpact = error("unused")
+        override suspend fun deleteTag(tagId: Long) = Unit
+        override suspend fun mergeTags(keepTagId: Long, dropTagId: Long) = Unit
+    }
 
     private class FakeAccountRepository : AccountRepository {
         var saved: Long? = null
         override fun observeAccounts(): Flow<List<Account>> = flowOf(emptyList())
-        override suspend fun getAccounts(): List<Account> = emptyList()
+        override suspend fun getAccounts(): List<Account> = listOf(
+            Account(7L, "微信"),
+            Account(42L, "支付宝"),
+        )
         override fun observeBalances(): Flow<List<AccountBalance>> = flowOf(emptyList())
         override suspend fun addAccount(name: String): Long = 0L
         override suspend fun addAccount(name: String, initialBalanceCents: Long): Long = 0L

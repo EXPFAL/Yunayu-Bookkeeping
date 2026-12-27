@@ -114,12 +114,24 @@ class TransactionRepositoryImpl @Inject constructor(
         noteKeyword: String?,
         accountFilter: AccountFilter,
         limit: Int,
+        type: TransactionType?,
+        uncategorizedOnly: Boolean,
     ): Flow<List<RecentTransaction>> {
         val keyword = noteKeyword?.takeIf { it.isNotBlank() }?.let { escapeLikeKeyword(it) }
         val (mode, id) = accountFilter.toModeAndId()
+        val typeName = type?.name
         val rows: Flow<List<TransactionDao.RecentTransactionRow>> =
-            if (tagIds.isEmpty()) {
-                transactionDao.observeFiltered(startInclusiveMs, endExclusiveMs, keyword, mode, id, limit)
+            if (uncategorizedOnly || tagIds.isEmpty()) {
+                transactionDao.observeFiltered(
+                    startInclusiveMs,
+                    endExclusiveMs,
+                    keyword,
+                    mode,
+                    id,
+                    typeName,
+                    if (uncategorizedOnly) 1 else 0,
+                    limit,
+                )
             } else {
                 transactionDao.observeFilteredByTags(
                     startInclusiveMs,
@@ -128,11 +140,48 @@ class TransactionRepositoryImpl @Inject constructor(
                     tagIds,
                     mode,
                     id,
+                    typeName,
                     limit,
                 )
             }
         return rows.map { list -> list.mapNotNull { it.toRecentDomainOrNull() } }
             .distinctUntilChanged()
+    }
+
+    override fun observeFilteredTotals(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        tagIds: List<Long>,
+        noteKeyword: String?,
+        accountFilter: AccountFilter,
+        type: TransactionType?,
+        uncategorizedOnly: Boolean,
+    ): Flow<WindowTotals> {
+        val keyword = noteKeyword?.takeIf { it.isNotBlank() }?.let { escapeLikeKeyword(it) }
+        val (mode, id) = accountFilter.toModeAndId()
+        val typeName = type?.name
+        val totals = if (uncategorizedOnly || tagIds.isEmpty()) {
+            transactionDao.observeFilteredTotals(
+                startInclusiveMs,
+                endExclusiveMs,
+                keyword,
+                mode,
+                id,
+                typeName,
+                if (uncategorizedOnly) 1 else 0,
+            )
+        } else {
+            transactionDao.observeFilteredTotalsByTags(
+                startInclusiveMs,
+                endExclusiveMs,
+                keyword,
+                tagIds,
+                mode,
+                id,
+                typeName,
+            )
+        }
+        return totals.map { WindowTotals(it.incomeCents, it.expenseCents) }.distinctUntilChanged()
     }
 
     private fun TransactionDao.RecentTransactionRow.toRecentDomainOrNull(): RecentTransaction? {

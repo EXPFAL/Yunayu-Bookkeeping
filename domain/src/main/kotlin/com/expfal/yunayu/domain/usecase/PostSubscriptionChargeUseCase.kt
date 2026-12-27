@@ -2,6 +2,7 @@ package com.expfal.yunayu.domain.usecase
 
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.Transaction
+import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import kotlin.math.min
@@ -19,11 +20,14 @@ sealed interface PostSubscriptionChargeResult {
 /**
  * 将一笔订阅扣费记入交易流水，并记录该期对应的扣费日 [Subscription.lastPostedDueAt]。
  *
- * 扣费日由起始日与计费周期推算；自动挂载「学习」根下「订阅」子标签（若存在）。
+ * 扣费日由起始日与计费周期推算。标签优先用订阅自选 [Subscription.tagId]，
+ * 未选或标签已删除时回退到「学习」根下「订阅」子标签；账户优先用
+ * [Subscription.defaultAccountId]，未选或账户已删除时使用调用方当场传入的账户。
  */
 class PostSubscriptionChargeUseCase(
     private val subscriptionRepository: SubscriptionRepository,
     private val tagRepository: TagRepository,
+    private val accountRepository: AccountRepository,
 ) {
 
     suspend operator fun invoke(
@@ -34,9 +38,9 @@ class PostSubscriptionChargeUseCase(
         val chargeDueAt = subscription.pendingChargeDueAt() ?: return PostSubscriptionChargeResult.NothingToPost
         val expense = Transaction(
             amountCents = subscription.amountCents,
-            tagId = resolveSubscriptionTagId(),
+            tagId = resolveChargeTagId(subscription.tagId),
             occurredAt = min(chargeDueAt, System.currentTimeMillis()),
-            accountId = accountId,
+            accountId = resolveChargeAccountId(subscription.defaultAccountId, accountId),
             note = buildNote(subscription),
         )
         val transactionId = subscriptionRepository.postCharge(subscription, chargeDueAt, expense)
@@ -45,6 +49,22 @@ class PostSubscriptionChargeUseCase(
             transactionId = transactionId,
             subscriptionName = subscription.name,
         )
+    }
+
+    private suspend fun resolveChargeTagId(preferredTagId: Long?): Long? {
+        if (preferredTagId != null && tagRepository.getAll().any { it.id == preferredTagId }) {
+            return preferredTagId
+        }
+        return resolveSubscriptionTagId()
+    }
+
+    private suspend fun resolveChargeAccountId(preferredAccountId: Long?, fallbackAccountId: Long?): Long? {
+        if (preferredAccountId != null &&
+            accountRepository.getAccounts().any { it.id == preferredAccountId }
+        ) {
+            return preferredAccountId
+        }
+        return fallbackAccountId
     }
 
     private suspend fun resolveSubscriptionTagId(): Long? {

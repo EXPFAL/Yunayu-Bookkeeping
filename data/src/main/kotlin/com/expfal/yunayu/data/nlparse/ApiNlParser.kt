@@ -39,8 +39,23 @@ class ApiNlParser(
         withContext(Dispatchers.IO) {
             val config = effectiveConfig()
             if (config.apiKey.isBlank()) return@withContext null
-            requester.request(config, systemInstruction, userText)
+            requester.request(config, systemInstruction, userText, config.maxCompletionTokens)
         }
+
+    override suspend fun generate(
+        systemInstruction: String,
+        userText: String,
+        config: NlApiConfig,
+    ): String? = withContext(Dispatchers.IO) {
+        val effective = CompletionRequester.resolveConfig(
+            saved = config,
+            defaultBaseUrl = BuildConfig.NL_API_BASE_URL,
+            defaultModel = BuildConfig.NL_API_MODEL,
+            defaultApiKey = BuildConfig.NL_API_KEY,
+        )
+        if (effective.apiKey.isBlank()) return@withContext null
+        requester.request(effective, systemInstruction, userText, effective.maxCompletionTokens)
+    }
 
     /** 读取运行期配置并与 BuildConfig 默认逐字段回退，产出本次调用生效配置。 */
     private suspend fun effectiveConfig(): NlApiConfig =

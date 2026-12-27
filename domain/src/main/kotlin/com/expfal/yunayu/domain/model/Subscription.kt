@@ -25,6 +25,8 @@ data class Subscription(
     val lastPostedAt: Long? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    val tagId: Long? = null,
+    val defaultAccountId: Long? = null,
 ) {
     val monthlyAmortizedCents: Long
         get() = billingCycle.monthlyAmortizedCents(amountCents)

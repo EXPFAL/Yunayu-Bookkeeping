@@ -5,7 +5,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** 订阅开支表（Schema v9）。金额以分存储；[billing_cycle] 存 [com.expfal.yunayu.domain.model.SubscriptionBillingCycle] 枚举名。 */
+/** 订阅开支表（Schema v11）。金额以分存储；[billing_cycle] 存 [com.expfal.yunayu.domain.model.SubscriptionBillingCycle] 枚举名。 */
 @Entity(
     tableName = "subscriptions",
     indices = [Index("is_active")],
@@ -23,4 +23,6 @@ data class SubscriptionEntity(
     @ColumnInfo(name = "last_posted_at") val lastPostedAt: Long?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "tag_id") val tagId: Long? = null,
+    @ColumnInfo(name = "default_account_id") val defaultAccountId: Long? = null,
 )

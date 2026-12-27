@@ -5,6 +5,7 @@ import com.expfal.yunayu.domain.model.BudgetTotals
 import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Transaction
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -116,6 +117,7 @@ interface TransactionRepository {
      * `accountFilter` 控制账户维度过滤（全部 / 仅未指定 / 指定账户）；`tagIds` 为空表示不按标签过滤；
      * `startInclusiveMs` / `endExclusiveMs` 为 null 表示不设对应边界；`noteKeyword` 为 null 或空白表示不按
      * 备注过滤。备注关键字的通配符（`%`/`_`/`\`）转义由实现层负责。
+     * [type] 为 null 表示不按收支类型过滤；[uncategorizedOnly] 为 true 时只返回未挂标签的交易。
      * [limit] 限制返回行数（默认见 [com.expfal.yunayu.domain.util.LedgerListLimits.MANAGE]）。
      */
     fun observeFiltered(
@@ -125,7 +127,23 @@ interface TransactionRepository {
         noteKeyword: String?,
         accountFilter: AccountFilter,
         limit: Int = com.expfal.yunayu.domain.util.LedgerListLimits.MANAGE,
+        type: TransactionType? = null,
+        uncategorizedOnly: Boolean = false,
     ): Flow<List<RecentTransaction>>
+
+    /**
+     * 观察当前筛选条件下的收支汇总（不受列表分页限制）。
+     * 过滤语义与 [observeFiltered] 相同。
+     */
+    fun observeFilteredTotals(
+        startInclusiveMs: Long?,
+        endExclusiveMs: Long?,
+        tagIds: List<Long>,
+        noteKeyword: String?,
+        accountFilter: AccountFilter,
+        type: TransactionType? = null,
+        uncategorizedOnly: Boolean = false,
+    ): Flow<WindowTotals> = flowOf(WindowTotals(0L, 0L))
 
     /** 观察未分类交易数（未挂任何标签），供整理功能入口展示。 */
     fun observeUncategorizedCount(): Flow<Int>

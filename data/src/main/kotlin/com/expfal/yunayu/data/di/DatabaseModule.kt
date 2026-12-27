@@ -40,6 +40,7 @@ object DatabaseModule {
                 YunayuDatabase.MIGRATION_7_10,
                 YunayuDatabase.MIGRATION_8_10,
                 YunayuDatabase.MIGRATION_9_10,
+                YunayuDatabase.MIGRATION_10_11,
             )
             .build()
 

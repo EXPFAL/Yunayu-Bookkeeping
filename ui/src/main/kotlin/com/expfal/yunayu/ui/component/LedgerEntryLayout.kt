@@ -29,8 +29,8 @@ internal fun LedgerEntryLayout(
 ) {
     val showPad = !WindowInsets.isImeVisible
     BoxWithConstraints(modifier.fillMaxSize().imePadding().padding(horizontal = 24.dp)) {
-        // 四行按键 236dp + 操作栏 72dp；固定时至少给表单留出约 180dp。
-        val pinPad = maxHeight >= 488.dp
+        // 五行按键 296dp + 操作栏 72dp；固定时至少给表单留出约 180dp。
+        val pinPad = maxHeight >= 548.dp
         val pinActions = maxHeight >= 160.dp
         Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
             Column(

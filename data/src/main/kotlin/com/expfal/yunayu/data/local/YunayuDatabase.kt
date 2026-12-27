@@ -35,7 +35,7 @@ import com.expfal.yunayu.domain.model.ExpenseSeedTags
         ReportEntity::class,
         SubscriptionEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class YunayuDatabase : RoomDatabase() {
@@ -418,6 +418,21 @@ abstract class YunayuDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Schema v10 → v11：订阅可自选记账标签与默认账户。
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.beginTransaction()
+                try {
+                    ensureSubscriptionOptionalColumns(db)
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+
         /** 与手机 v9 一致的 subscriptions DDL（IF NOT EXISTS，可重复执行）。 */
         private fun ensureSubscriptionsTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -438,6 +453,23 @@ abstract class YunayuDatabase : RoomDatabase() {
                 "CREATE INDEX IF NOT EXISTS `index_subscriptions_is_active` " +
                     "ON `subscriptions` (`is_active`)",
             )
+        }
+
+        /** 订阅可选标签 / 默认账户列；已存在则跳过。 */
+        private fun ensureSubscriptionOptionalColumns(db: SupportSQLiteDatabase) {
+            val columns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`subscriptions`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) columns += cursor.getString(nameIndex)
+                }
+            }
+            if ("tag_id" !in columns) {
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `tag_id` INTEGER")
+            }
+            if ("default_account_id" !in columns) {
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `default_account_id` INTEGER")
+            }
         }
 
         /** 仅当 reports 尚无 local_insights 时 ALTER（v7 已有则跳过）。 */

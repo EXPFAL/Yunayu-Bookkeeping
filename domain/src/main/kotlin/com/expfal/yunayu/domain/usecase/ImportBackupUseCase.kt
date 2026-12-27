@@ -66,6 +66,10 @@ class ImportBackupUseCase(
             require(sub.amountCents > 0 && SubscriptionBillingCycle.entries.any { it.name == sub.billingCycle }) {
                 "订阅 ${sub.id} 金额或周期有误"
             }
+            require(sub.tagId == null || sub.tagId in tagIds) { "订阅 ${sub.id} 引用的标签不存在" }
+            require(sub.defaultAccountId == null || sub.defaultAccountId in accountIds) {
+                "订阅 ${sub.id} 引用的账户不存在"
+            }
         }
         val ordered = backup.tags.parentsFirst()
         currentCoroutineContext().ensureActive()

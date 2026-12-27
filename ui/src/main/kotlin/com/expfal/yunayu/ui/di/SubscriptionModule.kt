@@ -1,5 +1,6 @@
 package com.expfal.yunayu.ui.di
 
+import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.SubscriptionRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.usecase.PostSubscriptionChargeUseCase
@@ -17,8 +18,10 @@ object SubscriptionModule {
     fun providePostSubscriptionChargeUseCase(
         subscriptionRepository: SubscriptionRepository,
         tagRepository: TagRepository,
+        accountRepository: AccountRepository,
     ): PostSubscriptionChargeUseCase = PostSubscriptionChargeUseCase(
         subscriptionRepository = subscriptionRepository,
         tagRepository = tagRepository,
+        accountRepository = accountRepository,
     )
 }

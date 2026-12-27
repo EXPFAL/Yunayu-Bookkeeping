@@ -10,6 +10,7 @@ import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.model.WindowTotals
 import com.expfal.yunayu.domain.repository.AccountRepository
+import com.expfal.yunayu.domain.repository.BackupReminderRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -254,6 +255,8 @@ class HomeViewModelTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
+            type: com.expfal.yunayu.domain.model.TransactionType?,
+            uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
@@ -306,8 +309,15 @@ class HomeViewModelTest {
         override suspend fun updateInitialBalance(accountId: Long, cents: Long) = Unit
     }
 
+    private class FakeBackupReminderRepository : BackupReminderRepository {
+        override fun observeLastSuccessfulBackupAt(): Flow<Long?> = flowOf(System.currentTimeMillis())
+        override suspend fun markSuccessfulBackup(atEpochMillis: Long) = Unit
+        override fun observeHomeHintDismissed(): Flow<Boolean> = flowOf(true)
+        override suspend fun dismissHomeHint() = Unit
+    }
+
     private fun createViewModel(
         transactionRepository: TransactionRepository = FakeTransactionRepository(),
         accountRepository: AccountRepository = FakeAccountRepository(),
-    ): HomeViewModel = HomeViewModel(transactionRepository, accountRepository)
+    ): HomeViewModel = HomeViewModel(transactionRepository, accountRepository, FakeBackupReminderRepository())
 }

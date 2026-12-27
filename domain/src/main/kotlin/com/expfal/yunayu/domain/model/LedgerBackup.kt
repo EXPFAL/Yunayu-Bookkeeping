@@ -31,7 +31,7 @@ data class LedgerBackup(
         const val FORMAT_VERSION = 1
 
         /** 与 [com.expfal.yunayu.data.local.YunayuDatabase] version 对齐。 */
-        const val CURRENT_DB_VERSION = 10
+        const val CURRENT_DB_VERSION = 11
 
         /**
          * 可接受的最旧 Room schema 版本：更早的备份字段集合可能不完整，拒绝导入。
@@ -91,6 +91,8 @@ data class BackupSubscription(
     val lastPostedAt: Long?,
     val createdAt: Long,
     val updatedAt: Long,
+    val tagId: Long? = null,
+    val defaultAccountId: Long? = null,
 )
 
 data class BackupReport(

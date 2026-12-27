@@ -13,8 +13,10 @@ import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.usecase.UpdateTransactionUseCase
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.util.appendAmountDigit
+import com.expfal.yunayu.ui.util.appendAmountOperator
 import com.expfal.yunayu.ui.util.centsToAmountText
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.evaluateAmountExpression
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -138,6 +140,17 @@ class EditTransactionViewModel @Inject constructor(
         }
     }
 
+    fun onOperator(operator: Char) {
+        if (_uiState.value.saving) return
+        _uiState.update { state -> state.copy(amountText = appendAmountOperator(state.amountText, operator)) }
+    }
+
+    fun onEvaluate() {
+        if (_uiState.value.saving) return
+        val evaluated = evaluateAmountExpression(_uiState.value.amountText) ?: return
+        _uiState.update { it.copy(amountText = evaluated) }
+    }
+
     /** 切换收支类型；saving 期间忽略，方向不变时不刷新。 */
     fun setType(type: TransactionType) {
         if (_uiState.value.saving) return
@@ -178,7 +191,7 @@ class EditTransactionViewModel @Inject constructor(
     fun onSave() {
         val state = _uiState.value
         if (state.saving || state.transactionId == 0L) return
-        val amountCents = parseAmountToCents(state.amountText) ?: return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
         _uiState.update { it.copy(saving = true, saveFailed = false) }
         viewModelScope.launch {
             runCatching {

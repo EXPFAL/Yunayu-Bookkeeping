@@ -15,8 +15,8 @@ android {
         applicationId = "com.expfal.yunayu.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.5.0"
     }
 
     // CI 可注入 YUNAYU_KEYSTORE_FILE 使用同一把 debug 钥匙签包；本地无该变量时沿用默认 debug。
@@ -71,6 +71,8 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

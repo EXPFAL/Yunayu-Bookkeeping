@@ -71,6 +71,8 @@ class SubscriptionRepositoryImpl @Inject constructor(
             lastPostedAt = lastPostedAt,
             createdAt = createdAt,
             updatedAt = updatedAt,
+            tagId = tagId,
+            defaultAccountId = defaultAccountId,
         )
 
     private fun SubscriptionEntity.toDomain(): Subscription = Subscription(
@@ -86,5 +88,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
         lastPostedAt = lastPostedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        tagId = tagId,
+        defaultAccountId = defaultAccountId,
     )
 }

@@ -2,6 +2,7 @@ package com.expfal.yunayu.ui.di
 
 import com.expfal.yunayu.domain.repository.BackupRepository
 import com.expfal.yunayu.domain.usecase.ExportBackupUseCase
+import com.expfal.yunayu.domain.usecase.ExportLedgerCsvUseCase
 import com.expfal.yunayu.domain.usecase.ImportBackupUseCase
 import dagger.Module
 import dagger.Provides
@@ -17,6 +18,11 @@ object BackupModule {
     fun provideExportBackupUseCase(
         backupRepository: BackupRepository,
     ): ExportBackupUseCase = ExportBackupUseCase(backupRepository)
+
+    @Provides
+    fun provideExportLedgerCsvUseCase(
+        backupRepository: BackupRepository,
+    ): ExportLedgerCsvUseCase = ExportLedgerCsvUseCase(backupRepository)
 
     @Provides
     fun provideImportBackupUseCase(

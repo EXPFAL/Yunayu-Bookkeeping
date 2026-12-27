@@ -371,6 +371,8 @@ class ApplyOrganizeUseCaseTest {
             noteKeyword: String?,
             accountFilter: AccountFilter,
             limit: Int,
+            type: com.expfal.yunayu.domain.model.TransactionType?,
+            uncategorizedOnly: Boolean,
         ): Flow<List<RecentTransaction>> = flowOf(emptyList())
 
         override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)

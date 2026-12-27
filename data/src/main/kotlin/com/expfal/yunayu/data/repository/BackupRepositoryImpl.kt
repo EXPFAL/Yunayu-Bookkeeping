@@ -195,6 +195,8 @@ class BackupRepositoryImpl @Inject constructor(
         lastPostedAt = lastPostedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        tagId = tagId,
+        defaultAccountId = defaultAccountId,
     )
 
     private fun BackupSubscription.toEntity() = SubscriptionEntity(
@@ -209,6 +211,8 @@ class BackupRepositoryImpl @Inject constructor(
         lastPostedAt = lastPostedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        tagId = tagId,
+        defaultAccountId = defaultAccountId,
     )
 
     private fun ReportEntity.toBackup() = BackupReport(

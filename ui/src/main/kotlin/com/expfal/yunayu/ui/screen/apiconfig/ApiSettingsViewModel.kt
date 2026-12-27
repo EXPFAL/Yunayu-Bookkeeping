@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.NlApiConfig
+import com.expfal.yunayu.domain.model.NlAuthHeaderMode
 import com.expfal.yunayu.domain.nl.NLTransactionParser
 import com.expfal.yunayu.domain.repository.NlApiConfigRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,6 +22,8 @@ data class ApiSettingsUiState(
     val baseUrlText: String = "",
     val modelText: String = "",
     val apiKeyText: String = "",
+    val authHeaderMode: NlAuthHeaderMode = NlAuthHeaderMode.BOTH,
+    val maxCompletionTokensText: String = NlApiConfig.DEFAULT_MAX_COMPLETION_TOKENS.toString(),
     val loading: Boolean = true,
     val saving: Boolean = false,
     val saved: Boolean = false,
@@ -44,15 +47,9 @@ sealed interface TestConnectionState {
 }
 
 /**
- * 「API 管理」ViewModel：加载/保存在线 NL 解析 API 端点、模型与密钥，并驱动连接测试。
+ * 「API 管理」ViewModel：加载/保存在线 NL 解析 API 配置，并驱动连接测试。
  *
- * 加载走 [NlApiConfigRepository.load]，字段逐项可编辑；保存为三字段整体覆盖并即时生效。
- * 连接测试采用「先存后测」：先以当前输入构造 [NlApiConfig] 写回仓储，再调用
- * [NLTransactionParser.generate]——因为 generate 内部读取的是仓储里已保存配置，若不先落盘，
- * 测到的将是上一次保存的旧值而非此刻输入框内容。非空输出判为 [TestConnectionState.Success]，
- * 且测试即已保存（置 saved=true）；空输出或异常判为 [TestConnectionState.Failed]，并自动回滚至
- * 测试前旧配置，回滚本身失败仅记日志不影响失败结果。字段编辑会取消在飞测试，结果回写带
- * 守卫，避免陈旧结果覆盖 UI。
+ * 连接测试用当前输入直调 parser，不落盘；成功后仍需用户点保存。
  */
 @HiltViewModel
 class ApiSettingsViewModel @Inject constructor(
@@ -70,22 +67,27 @@ class ApiSettingsViewModel @Inject constructor(
         loadConfig()
     }
 
-    /** 更新端点 URL 输入，并清空已保存提示与旧测试结果。 */
     fun onBaseUrlChange(value: String) {
         onFieldChanged { copy(baseUrlText = value) }
     }
 
-    /** 更新模型名输入，并清空已保存提示与旧测试结果。 */
     fun onModelChange(value: String) {
         onFieldChanged { copy(modelText = value) }
     }
 
-    /** 更新密钥输入，并清空已保存提示与旧测试结果。 */
     fun onApiKeyChange(value: String) {
         onFieldChanged { copy(apiKeyText = value) }
     }
 
-    /** 持久化当前三字段输入；成功后若字段未再变更则置保存成功提示，失败静默复位。 */
+    fun onAuthHeaderModeChange(mode: NlAuthHeaderMode) {
+        onFieldChanged { copy(authHeaderMode = mode) }
+    }
+
+    fun onMaxCompletionTokensChange(value: String) {
+        onFieldChanged { copy(maxCompletionTokensText = value.filter { it.isDigit() }.take(4)) }
+    }
+
+    /** 持久化当前输入；成功后若字段未再变更则置保存成功提示，失败静默复位。 */
     fun save() {
         if (_uiState.value.saving) return
         val config = currentConfig()
@@ -101,43 +103,30 @@ class ApiSettingsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 测试当前输入的连通性：先记录测试前旧配置，再持久化当前输入并发起一次最小
-     * [NLTransactionParser.generate] 调用。
-     *
-     * 语义说明：generate 内部依仓储里已保存配置解析生效端点/模型/密钥，因此测试前必须先把
-     * 输入框内容写回仓储，保证校验的正是用户此刻所填值而非上一次保存的旧值。非空输出视为
-     * 连通成功，配置保留并置保存成功（测试即已保存）；空输出或异常判为失败，并自动回滚至
-     * 测试前旧配置，回滚本身失败仅记日志不影响失败结果。
-     */
+    /** 用当前输入直调 parser，不改已保存配置。 */
     fun testConnection() {
         if (_uiState.value.testState == TestConnectionState.Testing) return
         val config = currentConfig()
         _uiState.update { it.copy(testState = TestConnectionState.Testing, saved = false) }
         testJob = viewModelScope.launch {
-            val previous = runCatching { nlApiConfigRepository.load() }.getOrNull()
             val output = try {
-                nlApiConfigRepository.save(config)
-                nlTransactionParser.generate(TEST_SYSTEM_INSTRUCTION, TEST_USER_TEXT)
+                nlTransactionParser.generate(TEST_SYSTEM_INSTRUCTION, TEST_USER_TEXT, config)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Connection test failed", e)
-                rollbackTo(previous)
-                writeTestResultIfStillTesting(TestConnectionState.Failed(TEST_FAILED_MESSAGE), saved = false)
+                writeTestResultIfStillTesting(TestConnectionState.Failed(TEST_FAILED_MESSAGE))
                 return@launch
             }
 
             if (output != null) {
-                writeTestResultIfStillTesting(TestConnectionState.Success, saved = true)
+                writeTestResultIfStillTesting(TestConnectionState.Success)
             } else {
-                rollbackTo(previous)
-                writeTestResultIfStillTesting(TestConnectionState.Failed(TEST_FAILED_MESSAGE), saved = false)
+                writeTestResultIfStillTesting(TestConnectionState.Failed(TEST_FAILED_MESSAGE))
             }
         }
     }
 
-    /** 读取已保存配置并填充三字段；读取失败置 loading=false 保持空态。 */
     private fun loadConfig() {
         viewModelScope.launch {
             runCatching { nlApiConfigRepository.load() }
@@ -147,6 +136,8 @@ class ApiSettingsViewModel @Inject constructor(
                             baseUrlText = config.baseUrl,
                             modelText = config.model,
                             apiKeyText = config.apiKey,
+                            authHeaderMode = config.authHeaderMode,
+                            maxCompletionTokensText = config.maxCompletionTokens.toString(),
                             loading = false,
                         )
                     }
@@ -159,7 +150,6 @@ class ApiSettingsViewModel @Inject constructor(
         }
     }
 
-    /** 字段变更统一入口：取消在飞测试，应用变更并复位保存提示与测试结果。 */
     private fun onFieldChanged(transform: ApiSettingsUiState.() -> ApiSettingsUiState) {
         testJob?.cancel()
         testJob = null
@@ -168,49 +158,32 @@ class ApiSettingsViewModel @Inject constructor(
         }
     }
 
-    /** 测试失败时恢复测试前旧配置；回滚本身失败仅记日志，不影响失败结果。 */
-    private suspend fun rollbackTo(previous: NlApiConfig?) {
-        if (previous == null) return
-        try {
-            nlApiConfigRepository.save(previous)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to roll back API config", e)
-        }
-    }
-
-    /** 仅当测试仍在进行时写入结果，避免字段编辑取消后陈旧结果覆盖 UI。 */
-    private fun writeTestResultIfStillTesting(testState: TestConnectionState, saved: Boolean) {
+    private fun writeTestResultIfStillTesting(testState: TestConnectionState) {
         _uiState.update {
             if (it.testState == TestConnectionState.Testing) {
-                it.copy(testState = testState, saved = saved)
+                it.copy(testState = testState)
             } else {
                 it
             }
         }
     }
 
-    /** 由 [state] 三字段输入组装 [NlApiConfig]。 */
     private fun configOf(state: ApiSettingsUiState): NlApiConfig = NlApiConfig(
         baseUrl = state.baseUrlText,
         model = state.modelText,
         apiKey = state.apiKeyText,
+        authHeaderMode = state.authHeaderMode,
+        maxCompletionTokens = NlApiConfig.sanitizeMaxCompletionTokens(
+            state.maxCompletionTokensText.toIntOrNull() ?: NlApiConfig.DEFAULT_MAX_COMPLETION_TOKENS,
+        ),
     )
 
-    /** 由当前三字段输入组装 [NlApiConfig]。 */
     private fun currentConfig(): NlApiConfig = configOf(_uiState.value)
 
     private companion object {
         const val TAG = "ApiSettingsViewModel"
-
-        /** 连接测试的最小系统指令，仅求引擎返回非空。 */
         const val TEST_SYSTEM_INSTRUCTION = "Reply with a single word: ok"
-
-        /** 连接测试的最小用户输入。 */
         const val TEST_USER_TEXT = "ping"
-
-        /** 连接测试失败的可读文案。 */
         const val TEST_FAILED_MESSAGE = "密钥/端点未配置或网络异常"
     }
 }

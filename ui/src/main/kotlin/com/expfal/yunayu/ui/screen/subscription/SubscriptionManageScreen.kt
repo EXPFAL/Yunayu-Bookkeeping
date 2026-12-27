@@ -1,6 +1,7 @@
 package com.expfal.yunayu.ui.screen.subscription
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,13 +49,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.domain.model.Account
 import com.expfal.yunayu.domain.model.SUBSCRIPTION_DUE_WINDOW_DAYS
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.SubscriptionBillingCycle
+import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.displayLabel
 import com.expfal.yunayu.domain.model.initialBillingStartAt
 import com.expfal.yunayu.domain.model.monthlyAmortizedCents
+import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.TagTreeList
 import com.expfal.yunayu.ui.util.centsToInitialBalanceText
 import com.expfal.yunayu.ui.util.filterBudgetInput
 import com.expfal.yunayu.ui.util.formatCents
@@ -147,9 +153,13 @@ fun SubscriptionManageScreen(
             title = "添加订阅",
             confirmLabel = "添加",
             errorMessage = uiState.errorMessage,
-            onConfirm = { name, cents, cycle, note, active, billingStartAt, lastPostedDueAt ->
+            accounts = uiState.accounts,
+            allTagsByRoot = uiState.allTagsByRoot,
+            onConfirm = { name, cents, cycle, note, active, billingStartAt, lastPostedDueAt, tagId, defaultAccountId ->
                 addSubmitted = true
-                viewModel.addSubscription(name, cents, cycle, note, active, billingStartAt, lastPostedDueAt)
+                viewModel.addSubscription(
+                    name, cents, cycle, note, active, billingStartAt, lastPostedDueAt, tagId, defaultAccountId,
+                )
             },
             onDismiss = {
                 showAddDialog = false
@@ -163,8 +173,10 @@ fun SubscriptionManageScreen(
             title = "编辑订阅",
             confirmLabel = "保存",
             initial = subscription,
+            accounts = uiState.accounts,
+            allTagsByRoot = uiState.allTagsByRoot,
             errorMessage = uiState.errorMessage,
-            onConfirm = { name, cents, cycle, note, active, billingStartAt, lastPostedDueAt ->
+            onConfirm = { name, cents, cycle, note, active, billingStartAt, lastPostedDueAt, tagId, defaultAccountId ->
                 viewModel.updateSubscription(
                     id = subscription.id,
                     name = name,
@@ -176,6 +188,8 @@ fun SubscriptionManageScreen(
                     lastPostedDueAt = lastPostedDueAt,
                     lastPostedAt = subscription.lastPostedAt,
                     createdAt = subscription.createdAt,
+                    tagId = tagId,
+                    defaultAccountId = defaultAccountId,
                 )
             },
             onDismiss = { viewModel.dismissEdit() },
@@ -399,8 +413,10 @@ private fun SubscriptionFormDialog(
     title: String,
     confirmLabel: String,
     errorMessage: String?,
-    onConfirm: (String, Long, SubscriptionBillingCycle, String?, Boolean, Long, Long?) -> Unit,
+    onConfirm: (String, Long, SubscriptionBillingCycle, String?, Boolean, Long, Long?, Long?, Long?) -> Unit,
     onDismiss: () -> Unit,
+    accounts: List<Account>,
+    allTagsByRoot: Map<Tag, List<Tag>>,
     initial: Subscription? = null,
 ) {
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
@@ -416,6 +432,9 @@ private fun SubscriptionFormDialog(
     var lastPostedDueText by remember(initial) {
         mutableStateOf(initial?.lastPostedDueAt?.let { formatDate(it) }.orEmpty())
     }
+    var tagId by remember(initial) { mutableStateOf(initial?.tagId) }
+    var defaultAccountId by remember(initial) { mutableStateOf(initial?.defaultAccountId) }
+    var showTagPicker by remember { mutableStateOf(false) }
     val amountCents = parseInitialBalanceToCents(amountText)
     val billingStartAt = parseDateToStartOfDayMillis(billingStartText)
     val lastPostedDueAt = lastPostedDueText.trim().takeIf { it.isNotEmpty() }?.let { parseDateToStartOfDayMillis(it) }
@@ -468,6 +487,45 @@ private fun SubscriptionFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
+                Text("记账标签（可选）", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (tagId != null) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { tagId = null },
+                            label = { Text(resolveSubscriptionTagName(allTagsByRoot, tagId) ?: "已选标签") },
+                        )
+                    }
+                    AssistChip(
+                        onClick = { showTagPicker = true },
+                        label = { Text(if (tagId == null) "选择标签" else "更换") },
+                    )
+                }
+                Text(
+                    "未选时记一笔仍挂「学习 · 订阅」",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (accounts.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("默认账户（可选）", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(4.dp))
+                    AccountChipsRow(
+                        accounts = accounts,
+                        selectedAccountId = defaultAccountId,
+                        onSelect = { defaultAccountId = it },
+                    )
+                    Text(
+                        "未选时记一笔使用页面上当场选择的账户",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = billingStartText,
                     onValueChange = { billingStartText = it },
@@ -519,7 +577,10 @@ private fun SubscriptionFormDialog(
             TextButton(
                 onClick = {
                     if (amountCents != null && billingStartAt != null && !lastPostedDueInvalid && !lastPostedBeforeStart) {
-                        onConfirm(name, amountCents, cycle, note, isActive, billingStartAt, lastPostedDueAt)
+                        onConfirm(
+                            name, amountCents, cycle, note, isActive, billingStartAt, lastPostedDueAt,
+                            tagId, defaultAccountId,
+                        )
                     }
                 },
                 enabled = name.isNotBlank() && amountCents != null && amountCents > 0 &&
@@ -528,6 +589,41 @@ private fun SubscriptionFormDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+
+    if (showTagPicker) {
+        AlertDialog(
+            onDismissRequest = { showTagPicker = false },
+            title = { Text("选择标签") },
+            text = {
+                if (allTagsByRoot.isEmpty()) {
+                    Text("暂无可用标签", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    TagTreeList(
+                        allTagsByRoot = allTagsByRoot,
+                        selectedIds = setOfNotNull(tagId),
+                        onToggleSelect = { selected ->
+                            tagId = selected
+                            showTagPicker = false
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTagPicker = false }) { Text("关闭") }
+            },
+        )
+    }
+}
+
+private fun resolveSubscriptionTagName(allTagsByRoot: Map<Tag, List<Tag>>, tagId: Long?): String? {
+    if (tagId == null) return null
+    allTagsByRoot.forEach { (root, children) ->
+        if (root.id == tagId) return root.name
+        children.firstOrNull { it.id == tagId }?.let { child ->
+            return TagTreeLoader.displayName(child, mapOf(root.id to root.name))
+        }
+    }
+    return null
 }
 
 @Composable

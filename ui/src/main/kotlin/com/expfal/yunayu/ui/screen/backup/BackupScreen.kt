@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.ui.util.formatDate
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -59,6 +60,14 @@ fun BackupScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.onExport { resolver.openOutputStream(uri, "wt") ?: error("无法打开输出文件") }
+        }
+    }
+
+    val createCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.onExportCsv { resolver.openOutputStream(uri, "wt") ?: error("无法打开输出文件") }
         }
     }
 
@@ -117,10 +126,28 @@ fun BackupScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "导出一份 JSON 到文件管理器，换机或清数据后可整库恢复。备份不含 API Key。",
+                text = "导出一份 JSON 到文件管理器，换机或清数据后可整库恢复。备份不含 API Key，也不含常用记账模板。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (uiState.backupOverdue) {
+                Text(
+                    text = if (uiState.lastSuccessfulBackupAt == null) {
+                        "还没有成功备份过，建议尽快导出一份 JSON。"
+                    } else {
+                        "距上次成功备份已超过 14 天，建议再导出一份。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            uiState.lastSuccessfulBackupAt?.let { at ->
+                Text(
+                    text = "上次成功备份：${formatDate(at)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Button(
                 onClick = {
@@ -131,6 +158,16 @@ fun BackupScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (uiState.busy) "处理中…" else "导出备份")
+            }
+            OutlinedButton(
+                onClick = {
+                    val date = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                    createCsv.launch("yunayu-ledger-$date.csv")
+                },
+                enabled = !uiState.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("导出 CSV")
             }
             OutlinedButton(
                 onClick = { openDoc.launch(arrayOf("application/json", "text/*", "*/*")) },

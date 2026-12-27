@@ -9,8 +9,10 @@ import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
 import com.expfal.yunayu.domain.usecase.UpdateTransferUseCase
 import com.expfal.yunayu.ui.util.appendAmountDigit
+import com.expfal.yunayu.ui.util.appendAmountOperator
 import com.expfal.yunayu.ui.util.centsToAmountText
-import com.expfal.yunayu.ui.util.parseAmountToCents
+import com.expfal.yunayu.ui.util.evaluateAmountExpression
+import com.expfal.yunayu.ui.util.resolvedAmountCents
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -111,6 +113,17 @@ class EditTransferViewModel @Inject constructor(
         }
     }
 
+    fun onOperator(operator: Char) {
+        if (_uiState.value.saving) return
+        _uiState.update { it.copy(amountText = appendAmountOperator(it.amountText, operator), validationError = null) }
+    }
+
+    fun onEvaluate() {
+        if (_uiState.value.saving) return
+        val evaluated = evaluateAmountExpression(_uiState.value.amountText) ?: return
+        _uiState.update { it.copy(amountText = evaluated) }
+    }
+
     fun onSelectFrom(accountId: Long) {
         if (_uiState.value.saving) return
         _uiState.update { it.copy(fromAccountId = accountId, validationError = null) }
@@ -133,7 +146,7 @@ class EditTransferViewModel @Inject constructor(
     fun onSave() {
         val state = _uiState.value
         if (state.saving || state.transferId == 0L) return
-        val amountCents = parseAmountToCents(state.amountText) ?: return
+        val amountCents = resolvedAmountCents(state.amountText) ?: return
         val fromId = state.fromAccountId
         val toId = state.toAccountId
         if (fromId == null || toId == null) {

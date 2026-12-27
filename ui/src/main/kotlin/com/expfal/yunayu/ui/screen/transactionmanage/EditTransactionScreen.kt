@@ -33,11 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expfal.yunayu.ui.component.AccountChipsRow
+import com.expfal.yunayu.ui.component.AmountExpressionDisplay
 import com.expfal.yunayu.ui.component.DateTimePickerFlow
 import com.expfal.yunayu.ui.component.LedgerNoteField
-import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatTime
-import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /**
@@ -132,6 +131,8 @@ fun EditTransactionScreen(
                         saveFailed = uiState.saveFailed,
                         onDigit = viewModel::onDigit,
                         onDelete = viewModel::onDelete,
+                        onOperator = viewModel::onOperator,
+                        onEvaluate = viewModel::onEvaluate,
                         onSave = viewModel::onSave,
                         onCancel = onBack,
                     ) {
@@ -140,15 +141,7 @@ fun EditTransactionScreen(
                             onTypeChange = viewModel::setType,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = "¥ " + formatCents(
-                                parseAmountToCents(uiState.amountText) ?: 0L,
-                            ),
-                            style = MaterialTheme.typography.displayLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        AmountExpressionDisplay(amountText = uiState.amountText)
                         Spacer(Modifier.height(16.dp))
                         LedgerNoteField(
                             note = uiState.note,

@@ -1,5 +1,7 @@
 package com.expfal.yunayu.domain.nl
 
+import com.expfal.yunayu.domain.model.NlApiConfig
+
 /**
  * 自然语言交易解析引擎接缝。
  *
@@ -16,4 +18,13 @@ interface NLTransactionParser {
      * 引擎不可用或推理出错时返回 `null`。
      */
     suspend fun generate(systemInstruction: String, userText: String): String?
+
+    /**
+     * 使用给定配置推理，不读写已保存配置。默认回退到 [generate]。
+     */
+    suspend fun generate(
+        systemInstruction: String,
+        userText: String,
+        config: NlApiConfig,
+    ): String? = generate(systemInstruction, userText)
 }
