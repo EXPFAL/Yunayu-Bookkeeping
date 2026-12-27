@@ -1,5 +1,3 @@
-import java.util.Properties
-
 // :data 数据层：Room（KSP）+ DataStore + Hilt，实现 :domain 仓储接口
 plugins {
     alias(libs.plugins.android.library)
@@ -16,32 +14,6 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // 在线 NL：URL/模型可读 local.properties；API Key 永不写入 BuildConfig（公开包只认应用内「API 管理」）
-        val localProps = loadLocalProperties()
-        val nlBaseUrl = localProps.getProperty("NL_API_BASE_URL")?.takeIf { it.isNotBlank() }
-            ?: "https://api.deepseek.com"
-        val nlModel = localProps.getProperty("NL_API_MODEL")?.takeIf { it.isNotBlank() }
-            ?: "deepseek-chat"
-        buildConfigField(
-            "String",
-            "NL_API_BASE_URL",
-            nlBaseUrl.asBuildConfigString(),
-        )
-        buildConfigField(
-            "String",
-            "NL_API_MODEL",
-            nlModel.asBuildConfigString(),
-        )
-        buildConfigField(
-            "String",
-            "NL_API_KEY",
-            "".asBuildConfigString(),
-        )
-    }
-
-    buildFeatures {
-        buildConfig = true
     }
 
     compileOptions {
@@ -119,30 +91,3 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.room.testing)
 }
-
-/** 读取根目录 local.properties；文件不存在时返回空配置。 */
-fun loadLocalProperties(): Properties {
-    val props = Properties()
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.reader().use { props.load(it) }
-    }
-    return props
-}
-
-/** 转义反斜杠/引号/控制字符，产出可嵌入生成 BuildConfig（Java）源码的字符串字面量内容。 */
-fun String.escapeStringLiteral(): String = buildString {
-    for (ch in this@escapeStringLiteral) {
-        when (ch) {
-            '\\' -> append("\\\\")
-            '"' -> append("\\\"")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> append(ch)
-        }
-    }
-}
-
-/** 包装为带双引号的合法字符串字面量。 */
-fun String.asBuildConfigString(): String = "\"" + escapeStringLiteral() + "\""

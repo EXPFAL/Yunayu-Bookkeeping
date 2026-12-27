@@ -4,6 +4,12 @@ import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
+/** 单月实际支出快照（用于预算智能推荐）。 */
+data class RecentMonthExpense(
+    val month: Int,
+    val expenseCents: Long,
+)
+
 /**
  * 月度预算引擎接口。
  *
@@ -18,4 +24,7 @@ interface MonthlyBudgetEngine {
 
     /** 观察 `today` 视角下的月度预算快照。 */
     fun observeSnapshot(today: LocalDate): Flow<MonthlyBudgetSnapshot>
+
+    /** 查询近两个完整自然月的实际支出（若均无支出则回退当月），供月度预算智能推荐。 */
+    suspend fun getRecentMonthsExpenses(today: LocalDate): List<RecentMonthExpense> = emptyList()
 }

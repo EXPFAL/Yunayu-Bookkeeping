@@ -140,6 +140,12 @@ class EditTransactionViewModel @Inject constructor(
         }
     }
 
+    /** 清空金额输入。 */
+    fun onClear() {
+        if (_uiState.value.saving) return
+        _uiState.update { it.copy(amountText = "") }
+    }
+
     fun onOperator(operator: Char) {
         if (_uiState.value.saving) return
         _uiState.update { state -> state.copy(amountText = appendAmountOperator(state.amountText, operator)) }

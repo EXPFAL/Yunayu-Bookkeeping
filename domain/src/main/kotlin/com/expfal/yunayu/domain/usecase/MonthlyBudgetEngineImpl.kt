@@ -50,6 +50,28 @@ class MonthlyBudgetEngineImpl(
         }
     }
 
+    override suspend fun getRecentMonthsExpenses(today: LocalDate): List<RecentMonthExpense> {
+        val firstOfThisMonth = today.withDayOfMonth(1)
+        val prevMonths = listOf(firstOfThisMonth.minusMonths(1), firstOfThisMonth.minusMonths(2))
+        val results = prevMonths.mapNotNull { monthDate ->
+            val expense = transactionRepository.getWindowTotals(
+                TimeWindows.monthStartMillis(monthDate),
+                TimeWindows.nextMonthStartMillis(monthDate),
+            ).expenseCents
+            if (expense > 0L) RecentMonthExpense(monthDate.monthValue, expense) else null
+        }
+        if (results.isNotEmpty()) return results
+        val currentExpense = transactionRepository.getWindowTotals(
+            TimeWindows.monthStartMillis(today),
+            TimeWindows.nextMonthStartMillis(today),
+        ).expenseCents
+        return if (currentExpense > 0L) {
+            listOf(RecentMonthExpense(today.monthValue, currentExpense))
+        } else {
+            emptyList()
+        }
+    }
+
     /** 由月度预算、当月/本周已花费、当月/本周抵消收入与 `today` 组装快照。 */
     private fun buildSnapshot(
         budgetCents: Long,

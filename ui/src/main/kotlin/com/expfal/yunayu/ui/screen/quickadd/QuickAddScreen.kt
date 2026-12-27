@@ -1,48 +1,61 @@
 package com.expfal.yunayu.ui.screen.quickadd
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,22 +64,18 @@ import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.AccountChipsRow
-import com.expfal.yunayu.ui.component.AmountExpressionDisplay
-import com.expfal.yunayu.ui.component.LedgerEntryLayout
 import com.expfal.yunayu.ui.component.LedgerNoteField
 import com.expfal.yunayu.ui.component.TagTreeList
+import com.expfal.yunayu.ui.component.categoryColorFor
 import com.expfal.yunayu.ui.util.formatCents
-import com.expfal.yunayu.ui.util.resolvedAmountCents
+import com.expfal.yunayu.ui.util.parseAmountToCents
 import com.expfal.yunayu.ui.util.tagDisplayName
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /**
- * 「记一笔」全屏页面：与编辑页共用 [LedgerEntryLayout] 的滚动和键盘策略。
- *
- * @param onBack 返回首页回调（放弃输入或保存成功后触发）
- * @param onSaved 保存成功后回调；参数为记后反馈文案，由首页 Snackbar 展示并滚动列表
+ * 「记一笔」全屏页面：单层顶栏切换（支出/收入/转账）+ 右对齐大额区 + 轻胶囊选分类/账户/备注 + 圆形 4×4 键盘。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun QuickAddScreen(
     onBack: () -> Unit,
@@ -78,7 +87,6 @@ fun QuickAddScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showTagPicker by remember { mutableStateOf(false) }
 
-    // F2 修复：合成期同步一次性重置，避免 LaunchedEffect 首帧后才执行导致闪现陈旧状态
     val resetDone = remember { mutableStateOf(false) }
     if (!resetDone.value) {
         viewModel.resetForOpen()
@@ -92,222 +100,377 @@ fun QuickAddScreen(
                     context.vibrateSuccess()
                     val message = event.weekRemainingCents?.let { remaining ->
                         "已记下 · 本周还可花 ¥${formatCents(remaining)}"
-                    } ?: "已记下"
+                    }
                     onSaved(message)
                 }
-                QuickAddEvent.SaveFailed -> {
-                    snackbarHostState.showSnackbar("刚才没记上，再试一次")
-                }
+                QuickAddEvent.SaveFailed -> snackbarHostState.showSnackbar("刚才没记上，再试一次")
             }
         }
     }
 
-    // F1 修复：BackHandler 常开，守卫移入回调，对齐其他 5 个全屏页的常开写法
-    // 避免 saving/nlParsing 时 handler 被禁用导致返回事件穿透到 Activity finish 退出应用
     BackHandler {
-        if (!uiState.saving && !uiState.nlParsing) onBack()
+        if (uiState.confirmRequested) viewModel.onDismissConfirm() else onBack()
     }
 
-    // F5 修复：抽离大额确认对话框条件渲染块，使主函数落回 ≤80 行
-    ConfirmDialogIfNeeded(uiState = uiState, viewModel = viewModel)
-
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("记一笔") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 navigationIcon = {
-                    IconButton(
-                        onClick = { if (!uiState.saving && !uiState.nlParsing) onBack() },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.Close, contentDescription = "关闭")
+                    }
+                },
+                title = {
+                    Box(modifier = Modifier.fillMaxWidth().padding(end = 40.dp), contentAlignment = Alignment.Center) {
+                        TypeSwitcherPill(
+                            transactionType = uiState.transactionType,
+                            transferMode = uiState.transferMode,
+                            onTypeChange = viewModel::setType,
+                            onTransfer = viewModel::setTransferMode,
                         )
                     }
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        QuickAddScreenContent(
+        val showPad = !WindowInsets.isImeVisible
+        val canSave = !uiState.saving &&
+            parseAmountToCents(uiState.amountText) != null &&
+            (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null))
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding),
-            uiState = uiState,
-            viewModel = viewModel,
-            onShowTagPicker = { showTagPicker = true },
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+                .navigationBarsPadding(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+            ) {
+                Spacer(Modifier.height(4.dp))
+                // 右对齐小米计算器风金额区
+                AmountHeader(amountText = uiState.amountText)
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+
+                if (uiState.transferMode) {
+                    TransferFields(
+                        accounts = uiState.accounts,
+                        fromAccountId = uiState.fromAccountId,
+                        toAccountId = uiState.toAccountId,
+                        note = uiState.transferNote,
+                        error = uiState.transferError,
+                        enabled = !uiState.saving,
+                        onSelectFrom = viewModel::onSelectFromAccount,
+                        onSelectTo = viewModel::onSelectToAccount,
+                        onNoteChange = viewModel::onTransferNoteChange,
+                    )
+                } else {
+                    CategoryQuickRow(
+                        tags = uiState.suggestedTags,
+                        selectedTagId = uiState.selectedTagId,
+                        isIncome = uiState.transactionType == TransactionType.INCOME,
+                        rootNameById = uiState.rootNameById,
+                        onSelectTag = viewModel::onSelectTag,
+                        onMoreClick = {
+                            viewModel.loadAllTags()
+                            showTagPicker = true
+                        },
+                    )
+                    if (uiState.accounts.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        AccountChipsRow(
+                            accounts = uiState.accounts,
+                            selectedAccountId = uiState.selectedAccountId,
+                            onSelect = viewModel::onSelectAccount,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LedgerNoteField(
+                        note = uiState.manualNote,
+                        onNoteChange = viewModel::onManualNoteChange,
+                        enabled = !uiState.saving,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    TemplateStrip(
+                        templates = uiState.templates,
+                        canSaveTemplate = parseAmountToCents(uiState.amountText) != null,
+                        onApply = viewModel::applyTemplate,
+                        onDelete = viewModel::deleteTemplate,
+                        onSaveCurrent = viewModel::saveCurrentAsTemplate,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (showPad) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    NumberPad(
+                        onDigit = viewModel::onDigit,
+                        onDelete = viewModel::onDelete,
+                        onClear = viewModel::onClear,
+                        onSave = viewModel::onSave,
+                        saveEnabled = canSave,
+                        saving = uiState.saving,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (uiState.confirmRequested) {
+        val cents = parseAmountToCents(uiState.amountText) ?: 0L
+        AlertDialog(
+            onDismissRequest = viewModel::onDismissConfirm,
+            title = { Text("确认这笔大额记录") },
+            text = { Text("金额 ¥${formatCents(cents)}，确认要记下来吗？") },
+            confirmButton = {
+                TextButton(onClick = viewModel::onConfirmNecessary) { Text("确认记下") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::onDismissConfirm) { Text("再想想") }
+            },
         )
     }
 
     if (showTagPicker) {
-        TagPickerSheet(
-            allTagsByRoot = uiState.allTagsByRoot,
-            selectedTagId = uiState.selectedTagId,
-            onSelect = { tagId ->
-                viewModel.onSelectTag(tagId)
-                showTagPicker = false
-            },
-            onDismiss = { showTagPicker = false },
-        )
-    }
-}
-
-/** 大额确认对话框条件渲染（抽离以控制主函数行数）。 */
-@Composable
-private fun ConfirmDialogIfNeeded(
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
-) {
-    if (uiState.confirmRequested) {
-        NecessaryExpenseDialog(
-            isIncome = if (uiState.nlMode) {
-                uiState.nlDraft?.type == TransactionType.INCOME
-            } else {
-                uiState.transactionType == TransactionType.INCOME
-            },
-            onConfirm = viewModel::onConfirmNecessary,
-            onDismiss = viewModel::onDismissConfirm,
-        )
-    }
-}
-
-@Composable
-private fun QuickAddScreenContent(
-    modifier: Modifier,
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
-    onShowTagPicker: () -> Unit,
-) {
-    LedgerEntryLayout(
-        modifier = modifier,
-        numberPad = {
-            if (!uiState.nlMode) {
-                NumberPad(
-                    onDigit = viewModel::onDigit,
-                    onDelete = viewModel::onDelete,
-                    onOperator = viewModel::onOperator,
-                    onEvaluate = viewModel::onEvaluate,
+        ModalBottomSheet(
+            containerColor = MaterialTheme.colorScheme.surface,
+            onDismissRequest = { showTagPicker = false },
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text(
+                    "选择分类",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
+                Spacer(Modifier.height(10.dp))
+                TagTreeList(
+                    allTagsByRoot = uiState.allTagsByRoot,
+                    selectedIds = setOfNotNull(uiState.selectedTagId),
+                    onToggleSelect = { id ->
+                        viewModel.onSelectTag(id)
+                        showTagPicker = false
+                    },
+                )
+                Spacer(Modifier.height(16.dp))
             }
-        },
-        actions = {
-            if (!uiState.nlMode) SaveEntryButton(uiState, viewModel::onSave)
-        },
-    ) {
-        NlModeToggle(nlMode = uiState.nlMode, onModeChange = viewModel::setNlMode)
-        Spacer(Modifier.height(8.dp))
-        if (!uiState.nlMode) ManualEntryFields(uiState, viewModel)
-        if (uiState.nlMode || !uiState.transferMode) {
-            ExpenseFormBranch(
-                nlMode = uiState.nlMode,
-                noteSuggestedTags = uiState.noteSuggestedTags,
-                suggestedTags = uiState.suggestedTags,
-                allTagsByRoot = uiState.allTagsByRoot,
-                selectedTagId = uiState.selectedTagId,
-                rootNameById = uiState.rootNameById,
-                nlDraftType = uiState.nlDraft?.type,
-                transactionType = uiState.transactionType,
-                accounts = uiState.accounts,
-                selectedAccountId = uiState.selectedAccountId,
-                onSelectTag = viewModel::onSelectTag,
-                onLoadAllTags = viewModel::loadAllTags,
-                onSelectAccount = viewModel::onSelectAccount,
-                onShowTagPicker = onShowTagPicker,
-            )
         }
-        if (uiState.nlMode) {
-            NlParseSection(
-                inputText = uiState.nlInputText,
-                parsing = uiState.nlParsing,
-                saving = uiState.saving,
-                draft = uiState.nlDraft,
-                failure = uiState.nlFailure,
-                nlTagId = uiState.nlTagId,
-                suggestedTags = uiState.suggestedTags,
-                rootNameById = uiState.rootNameById,
-                allTagsByRoot = uiState.allTagsByRoot,
-                onInputChange = viewModel::onNlInputChange,
-                onParse = viewModel::onParseNl,
-                onSave = viewModel::onSaveNl,
-            )
-        }
-        FeedbackSection(uiState = uiState)
     }
 }
 
 @Composable
-private fun ManualEntryFields(
-    uiState: QuickAddUiState,
-    viewModel: QuickAddViewModel,
+private fun TypeSwitcherPill(
+    transactionType: TransactionType,
+    transferMode: Boolean,
+    onTypeChange: (TransactionType) -> Unit,
+    onTransfer: () -> Unit,
 ) {
-    TypeToggle(
-        transactionType = uiState.transactionType,
-        transferMode = uiState.transferMode,
-        onTypeChange = viewModel::setType,
-        onTransfer = viewModel::setTransferMode,
-    )
-    if (!uiState.transferMode && uiState.templates.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(8.dp))
-        TemplateChipsRow(
-            templates = uiState.templates,
-            onApply = viewModel::applyTemplate,
-            onDelete = viewModel::deleteTemplate,
-        )
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            TypePillTab("支出", !transferMode && transactionType == TransactionType.EXPENSE) {
+                onTypeChange(TransactionType.EXPENSE)
+            }
+            TypePillTab("收入", !transferMode && transactionType == TransactionType.INCOME) {
+                onTypeChange(TransactionType.INCOME)
+            }
+            TypePillTab("转账", transferMode) { onTransfer() }
+        }
     }
-    if (!uiState.transferMode) {
-        TextButton(onClick = viewModel::saveCurrentAsTemplate) { Text("存为常用") }
-    }
-    Spacer(modifier = Modifier.height(12.dp))
-    AmountDisplay(amountText = uiState.amountText)
-    Spacer(modifier = Modifier.height(12.dp))
-    if (uiState.transferMode) {
-        TransferAccountForm(
-            accounts = uiState.accounts,
-            fromAccountId = uiState.fromAccountId,
-            toAccountId = uiState.toAccountId,
-            note = uiState.transferNote,
-            onSelectFrom = viewModel::onSelectFromAccount,
-            onSelectTo = viewModel::onSelectToAccount,
-            onNoteChange = viewModel::onTransferNoteChange,
-        )
-    } else {
-        LedgerNoteField(
-            note = uiState.manualNote,
-            onNoteChange = viewModel::onManualNoteChange,
-            enabled = !uiState.saving,
-        )
-    }
-    Spacer(Modifier.height(8.dp))
 }
 
 @Composable
-private fun TemplateChipsRow(
+private fun TypePillTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun AmountHeader(amountText: String) {
+    val cents = parseAmountToCents(amountText)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(
+            text = if (amountText.isEmpty()) "0" else amountText,
+            style = MaterialTheme.typography.displayLarge,
+            color = if (amountText.isEmpty()) {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            textAlign = TextAlign.End,
+            maxLines = 1,
+        )
+        Text(
+            text = if (cents != null) "¥ ${formatCents(cents)}" else "输入金额",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CategoryQuickRow(
+    tags: List<Tag>,
+    selectedTagId: Long?,
+    isIncome: Boolean,
+    rootNameById: Map<Long, String>,
+    onSelectTag: (Long?) -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tags.forEach { tag ->
+            val selected = tag.id == selectedTagId
+            val dotColor = categoryColorFor(tag.name, isIncome = isIncome)
+            Surface(
+                onClick = { onSelectTag(if (selected) null else tag.id) },
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dotColor),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = tagDisplayName(tag, rootNameById),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = onMoreClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Text(
+                text = "更多 ›",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TemplateStrip(
     templates: List<QuickAddTemplate>,
+    canSaveTemplate: Boolean,
     onApply: (QuickAddTemplate) -> Unit,
     onDelete: (Long) -> Unit,
+    onSaveCurrent: () -> Unit,
 ) {
     var pendingDelete by remember { mutableStateOf<QuickAddTemplate?>(null) }
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         templates.forEach { template ->
-            AssistChip(
+            val dotColor = categoryColorFor(template.name, isIncome = template.type == TransactionType.INCOME)
+            Surface(
                 onClick = { onApply(template) },
-                label = { Text(template.name) },
-                trailingIcon = {
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${template.name} ¥${formatCents(template.amountCents)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "删除常用",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .size(AssistChipDefaults.IconSize)
+                            .size(14.dp)
                             .clickable { pendingDelete = template },
                     )
-                },
-            )
+                }
+            }
+        }
+        if (canSaveTemplate) {
+            Surface(
+                onClick = onSaveCurrent,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    text = "+ 存常用",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
         }
     }
+
     pendingDelete?.let { template ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -326,305 +489,58 @@ private fun TemplateChipsRow(
     }
 }
 
-/** 金额大字显示（仅手动记模式）。 */
 @Composable
-private fun AmountDisplay(amountText: String) {
-    AmountExpressionDisplay(amountText = amountText)
-}
-
-/** 数字模式三段式切换控件：支出 / 收入 / 转账。 */
-@Composable
-private fun TypeToggle(
-    transactionType: TransactionType,
-    transferMode: Boolean,
-    onTypeChange: (TransactionType) -> Unit,
-    onTransfer: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip(
-            selected = !transferMode && transactionType == TransactionType.EXPENSE,
-            onClick = { onTypeChange(TransactionType.EXPENSE) },
-            label = { Text("支出") },
-        )
-        FilterChip(
-            selected = !transferMode && transactionType == TransactionType.INCOME,
-            onClick = { onTypeChange(TransactionType.INCOME) },
-            label = { Text("收入") },
-        )
-        FilterChip(
-            selected = transferMode,
-            onClick = onTransfer,
-            label = { Text("转账") },
-        )
-    }
-}
-
-/** 已选标签不在频次列表时，从备注建议或全量树解析出来插到外层 chip 行。 */
-private fun resolveOuterSelectedTag(
-    selectedTagId: Long?,
-    suggestedTags: List<Tag>,
-    noteSuggestedTags: List<Tag>,
-    allTagsByRoot: Map<Tag, List<Tag>>,
-): Tag? {
-    if (selectedTagId == null) return null
-    if (suggestedTags.any { it.id == selectedTagId }) return null
-    noteSuggestedTags.firstOrNull { it.id == selectedTagId }?.let { return it }
-    allTagsByRoot.forEach { (root, children) ->
-        if (root.id == selectedTagId) return root
-        children.firstOrNull { it.id == selectedTagId }?.let { return it }
-    }
-    return null
-}
-
-/** 收支表单分支块：备注建议分类 + 最近分类 chips + 账户选择。 */
-@Composable
-private fun ExpenseFormBranch(
-    nlMode: Boolean,
-    noteSuggestedTags: List<Tag>,
-    suggestedTags: List<Tag>,
-    allTagsByRoot: Map<Tag, List<Tag>>,
-    selectedTagId: Long?,
-    rootNameById: Map<Long, String>,
-    nlDraftType: TransactionType?,
-    transactionType: TransactionType,
-    accounts: List<Account>,
-    selectedAccountId: Long?,
-    onSelectTag: (Long) -> Unit,
-    onLoadAllTags: (TransactionType) -> Unit,
-    onSelectAccount: (Long?) -> Unit,
-    onShowTagPicker: () -> Unit,
-) {
-    if (!nlMode && noteSuggestedTags.isNotEmpty()) {
-        Text(
-            text = "根据备注建议",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            noteSuggestedTags.forEach { tag ->
-                SuggestionChip(
-                    onClick = { onSelectTag(tag.id) },
-                    label = { Text(tagDisplayName(tag, rootNameById)) },
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-    val extraSelectedTag = remember(selectedTagId, suggestedTags, noteSuggestedTags, allTagsByRoot) {
-        resolveOuterSelectedTag(selectedTagId, suggestedTags, noteSuggestedTags, allTagsByRoot)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        extraSelectedTag?.let { tag ->
-            FilterChip(
-                selected = true,
-                onClick = { onSelectTag(tag.id) },
-                label = { Text(tagDisplayName(tag, rootNameById)) },
-            )
-        }
-        suggestedTags.forEach { tag ->
-            FilterChip(
-                selected = selectedTagId == tag.id,
-                onClick = { onSelectTag(tag.id) },
-                label = { Text(tagDisplayName(tag, rootNameById)) },
-            )
-        }
-        AssistChip(
-            onClick = {
-                val type = if (nlMode) {
-                    nlDraftType ?: TransactionType.EXPENSE
-                } else {
-                    transactionType
-                }
-                onLoadAllTags(type)
-                onShowTagPicker()
-            },
-            label = { Text("更多") },
-        )
-    }
-    AccountChipsRow(
-        accounts = accounts,
-        selectedAccountId = selectedAccountId,
-        onSelect = onSelectAccount,
-        modifier = Modifier.padding(top = 12.dp),
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-}
-
-@Composable
-private fun SaveEntryButton(uiState: QuickAddUiState, onSave: () -> Unit) {
-    Button(
-        onClick = onSave,
-        enabled = !uiState.saving &&
-            resolvedAmountCents(uiState.amountText) != null &&
-            (!uiState.transferMode || (uiState.fromAccountId != null && uiState.toAccountId != null)),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
-    ) {
-        Text(
-            when {
-                uiState.saving -> if (uiState.transferMode) "转账中…" else "记一笔中…"
-                uiState.transferMode -> "转账"
-                else -> "记一笔"
-            },
-        )
-    }
-}
-
-/** 转账校验错误与保存失败提示区。 */
-@Composable
-private fun FeedbackSection(uiState: QuickAddUiState) {
-    uiState.transferError?.let { transferError ->
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = transferError,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-        )
-    }
-    if (uiState.saveFailed) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "刚才没记上，再试一次",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-        )
-    }
-}
-
-/** 大额交易的温和二次确认。 */
-@Composable
-private fun NecessaryExpenseDialog(
-    isIncome: Boolean,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isIncome) "确认记一笔收入？" else "这笔属于必要支出吗？") },
-        text = { Text(if (isIncome) "收入会计入持有资金，不计入本月支出。" else "只是帮你多确认一下。") },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("记一笔") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("再想想") }
-        },
-    )
-}
-
-/** 「更多分类」选择层：按根分组折叠展示子标签。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TagPickerSheet(
-    allTagsByRoot: Map<Tag, List<Tag>>,
-    selectedTagId: Long?,
-    onSelect: (Long) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text(
-            text = "选择标签",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 24.dp),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        if (allTagsByRoot.isEmpty()) {
-            Text(
-                text = "暂无可用标签",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            )
-        } else {
-            TagTreeList(
-                allTagsByRoot = allTagsByRoot,
-                selectedIds = setOfNotNull(selectedTagId),
-                onToggleSelect = onSelect,
-                modifier = Modifier.padding(bottom = 28.dp),
-            )
-        }
-    }
-}
-
-/** 转账模式表单：转出账户 + 转入账户 + 备注输入。 */
-@Composable
-private fun TransferAccountForm(
+private fun TransferFields(
     accounts: List<Account>,
     fromAccountId: Long?,
     toAccountId: Long?,
     note: String,
+    error: String?,
+    enabled: Boolean,
     onSelectFrom: (Long) -> Unit,
     onSelectTo: (Long) -> Unit,
     onNoteChange: (String) -> Unit,
 ) {
-    if (accounts.isEmpty()) {
-        Text(
-            text = "暂无可转账账户，请先添加账户",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = "转出账户",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TransferAccountChipsRow(accounts, fromAccountId, onSelectFrom)
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "转入账户",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TransferAccountChipsRow(accounts, toAccountId, onSelectTo)
-        Spacer(modifier = Modifier.height(12.dp))
-        LedgerNoteField(note = note, onNoteChange = onNoteChange)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("转出账户", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TransferAccountRow(accounts, fromAccountId, onSelectFrom)
+        Text("转入账户", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TransferAccountRow(accounts, toAccountId, onSelectTo)
+        LedgerNoteField(note = note, onNoteChange = onNoteChange, enabled = enabled)
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
-/** 转账账户 chips 行：无「未指定」选项，全量账户单选。 */
 @Composable
-private fun TransferAccountChipsRow(
+private fun TransferAccountRow(
     accounts: List<Account>,
-    selectedAccountId: Long?,
+    selectedId: Long?,
     onSelect: (Long) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         accounts.forEach { account ->
-            FilterChip(
-                selected = selectedAccountId == account.id,
+            val selected = account.id == selectedId
+            Surface(
                 onClick = { onSelect(account.id) },
-                label = { Text(account.name) },
-            )
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Text(
+                    text = account.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }

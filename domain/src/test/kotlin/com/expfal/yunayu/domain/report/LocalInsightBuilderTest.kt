@@ -137,7 +137,7 @@ class LocalInsightBuilderTest {
             uncategorizedCount = 0,
             windowTransactions = listOf(
                 expense(3_000L, "食堂午餐", "餐饮", LocalDate.of(2026, 3, 10)),
-                expense(5_000L, null, "聚餐", LocalDate.of(2026, 3, 12)),
+                expense(5_000L, null, "聚餐社交", LocalDate.of(2026, 3, 12)),
             ),
         )
         assertTrue(insights.any { it.kind == LocalInsightKind.PATTERN && it.title.contains("外出就餐") })
@@ -169,11 +169,11 @@ class LocalInsightBuilderTest {
         val insights = LocalInsightBuilder.build(
             periodType = ReportPeriodType.MONTHLY,
             totals = WindowTotals(0L, 20_000L),
-            topCategories = listOf(CategoryShare("囤货三餐", 20_000L, 100, tagId = 1L)),
+            topCategories = listOf(CategoryShare("囤货食材", 20_000L, 100, tagId = 1L)),
             uncategorizedCount = 0,
             largeTxnCents = 20_000L,
             windowTransactions = listOf(
-                expense(20_000L, null, "囤货三餐", LocalDate.of(2026, 3, 5)),
+                expense(20_000L, null, "囤货食材", LocalDate.of(2026, 3, 5)),
             ),
         )
         val pattern = insights.single { it.kind == LocalInsightKind.PATTERN }
@@ -219,12 +219,12 @@ class LocalInsightBuilderTest {
         val insights = LocalInsightBuilder.build(
             periodType = ReportPeriodType.MONTHLY,
             totals = WindowTotals(0L, 40_000L),
-            topCategories = listOf(CategoryShare("囤货三餐", 20_000L, 50, tagId = 1L)),
+            topCategories = listOf(CategoryShare("囤货食材", 20_000L, 50, tagId = 1L)),
             uncategorizedCount = 0,
             windowTransactions = listOf(
-                expense(20_000L, null, "囤货三餐", LocalDate.of(2026, 3, 5)),
+                expense(20_000L, null, "囤货食材", LocalDate.of(2026, 3, 5)),
                 expense(8_000L, "食堂午餐", "外出就餐", LocalDate.of(2026, 3, 10)),
-                expense(5_000L, null, "聚餐", LocalDate.of(2026, 3, 12)),
+                expense(5_000L, null, "聚餐社交", LocalDate.of(2026, 3, 12)),
                 expense(7_000L, "华莱士", "外出就餐", LocalDate.of(2026, 3, 13)),
             ),
         )

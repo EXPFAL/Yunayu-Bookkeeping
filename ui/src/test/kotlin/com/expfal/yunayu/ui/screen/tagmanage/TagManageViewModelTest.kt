@@ -1,29 +1,15 @@
 package com.expfal.yunayu.ui.screen.tagmanage
 
-import com.expfal.yunayu.domain.model.AccountFilter
-import com.expfal.yunayu.domain.model.CategoryExpense
 import com.expfal.yunayu.domain.model.DuplicateTagNameException
-import com.expfal.yunayu.domain.model.MergeDecision
-import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.TagDeleteImpact
-import com.expfal.yunayu.domain.model.Transaction
 import com.expfal.yunayu.domain.model.TransactionType
-import com.expfal.yunayu.domain.model.WindowTotals
-import com.expfal.yunayu.domain.nl.NLTransactionParser
-import com.expfal.yunayu.domain.report.model.Report
-import com.expfal.yunayu.domain.report.model.ReportPeriodType
-import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
-import com.expfal.yunayu.domain.repository.TransactionRepository
-import com.expfal.yunayu.domain.usecase.FindMergeCandidatesUseCase
-import com.expfal.yunayu.domain.usecase.MergeTagsUseCase
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -249,145 +235,6 @@ class TagManageViewModelTest {
         assertFalse(viewModel.uiState.value.busy)
     }
 
-    @Test
-    fun `detectMergeCandidates writes candidates on success`() = runTest {
-        val repo = mergeCandidateRepo()
-        val parser = FakeParser(available = true).apply {
-            generateResult = """[{"tag_a":"教材","tag_b":"教材费","decision":"A_INTO_B"}]"""
-        }
-        val viewModel = viewModel(repo, parser = parser)
-        runCurrent()
-
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val state = viewModel.uiState.value
-        assertFalse(state.mergeDetecting)
-        assertFalse(state.mergeDetectFailed)
-        assertEquals(1, state.mergeCandidates.size)
-        val candidate = state.mergeCandidates.single()
-        assertEquals(11L, candidate.tagA.id)
-        assertEquals(12L, candidate.tagB.id)
-        assertEquals(MergeDecision.MERGE_A_INTO_B, candidate.decision)
-    }
-
-    @Test
-    fun `detectMergeCandidates degrades to empty when engine unavailable`() = runTest {
-        val repo = mergeCandidateRepo()
-        val viewModel = viewModel(repo, parser = FakeParser(available = false))
-        runCurrent()
-
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val state = viewModel.uiState.value
-        assertFalse(state.mergeDetecting)
-        assertTrue(state.mergeDetectFailed)
-        assertTrue(state.mergeCandidates.isEmpty())
-    }
-
-    @Test
-    fun `setMergeChoice records chosen direction`() = runTest {
-        val repo = mergeCandidateRepo()
-        val parser = FakeParser(available = true).apply {
-            generateResult = """[{"tag_a":"教材","tag_b":"教材费","decision":"A_INTO_B"}]"""
-        }
-        val viewModel = viewModel(repo, parser = parser)
-        runCurrent()
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val candidate = viewModel.uiState.value.mergeCandidates.single()
-        viewModel.setMergeChoice(candidate, MergeChoice.B_INTO_A)
-        assertEquals(MergeChoice.B_INTO_A, viewModel.uiState.value.mergeChoices["11:12"])
-        viewModel.setMergeChoice(candidate, MergeChoice.KEEP_BOTH)
-        assertEquals(MergeChoice.KEEP_BOTH, viewModel.uiState.value.mergeChoices["11:12"])
-    }
-
-    @Test
-    fun `confirmMerge success removes candidate and emits Merged`() = runTest {
-        val repo = mergeCandidateRepo()
-        val parser = FakeParser(available = true).apply {
-            generateResult = """[{"tag_a":"教材","tag_b":"教材费","decision":"A_INTO_B"}]"""
-        }
-        val txRepo = FakeTransactionRepository().apply { occurredAts = listOf(100L, 200L) }
-        val viewModel = viewModel(repo, parser = parser, txRepo = txRepo)
-        runCurrent()
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val events = mutableListOf<TagManageEvent>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            viewModel.events.collect { events.add(it) }
-        }
-
-        val candidate = viewModel.uiState.value.mergeCandidates.single()
-        viewModel.setMergeChoice(candidate, MergeChoice.A_INTO_B)
-        viewModel.confirmMerge(candidate)
-        runCurrent()
-
-        assertEquals(listOf(12L to 11L), repo.mergedCalls)
-        assertTrue(viewModel.uiState.value.mergeCandidates.isEmpty())
-        assertEquals(
-            listOf(TagManageEvent.Merged(affectedTransactionCount = 2, keepTagName = "教材费")),
-            events,
-        )
-        assertFalse(viewModel.uiState.value.merging)
-    }
-
-    @Test
-    fun `confirmMerge validation failure emits MergeFailed without crash`() = runTest {
-        val repo = mergeCandidateRepo().apply { mergeError = IllegalArgumentException("根标签不可合并") }
-        val parser = FakeParser(available = true).apply {
-            generateResult = """[{"tag_a":"教材","tag_b":"教材费","decision":"A_INTO_B"}]"""
-        }
-        val viewModel = viewModel(repo, parser = parser)
-        runCurrent()
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val events = mutableListOf<TagManageEvent>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            viewModel.events.collect { events.add(it) }
-        }
-
-        val candidate = viewModel.uiState.value.mergeCandidates.single()
-        viewModel.setMergeChoice(candidate, MergeChoice.B_INTO_A)
-        viewModel.confirmMerge(candidate)
-        runCurrent()
-
-        assertEquals(listOf(TagManageEvent.MergeFailed), events)
-        assertEquals(1, viewModel.uiState.value.mergeCandidates.size)
-        assertFalse(viewModel.uiState.value.merging)
-        assertTrue(viewModel.uiState.value.mergeFailed)
-    }
-
-    @Test
-    fun `confirmMerge busy guard prevents concurrent merges`() = runTest {
-        val repo = mergeCandidateRepo()
-        val gate = CompletableDeferred<Unit>()
-        val txRepo = FakeTransactionRepository().apply { occurredAtsGate = gate }
-        val parser = FakeParser(available = true).apply {
-            generateResult = """[{"tag_a":"教材","tag_b":"教材费","decision":"A_INTO_B"}]"""
-        }
-        val viewModel = viewModel(repo, parser = parser, txRepo = txRepo)
-        runCurrent()
-        viewModel.detectMergeCandidates()
-        runCurrent()
-
-        val candidate = viewModel.uiState.value.mergeCandidates.single()
-        viewModel.setMergeChoice(candidate, MergeChoice.A_INTO_B)
-        viewModel.confirmMerge(candidate)
-        viewModel.confirmMerge(candidate)
-
-        assertTrue(viewModel.uiState.value.merging)
-        gate.complete(Unit)
-        runCurrent()
-
-        assertEquals(1, repo.mergedCalls.size)
-        assertFalse(viewModel.uiState.value.merging)
-    }
-
     private fun fourRootRepo(vararg children: Tag): FakeTagRepository {
         val roots = listOf(tag(1, "学习"), tag(2, "社交"), tag(3, "生活"), tag(4, "娱乐"))
         return FakeTagRepository(roots + children)
@@ -473,110 +320,5 @@ class TagManageViewModelTest {
         }
     }
 
-    private fun viewModel(
-        repo: TagRepository,
-        parser: NLTransactionParser = FakeParser(),
-        txRepo: TransactionRepository = FakeTransactionRepository(),
-        reportRepo: ReportRepository = FakeReportRepository(),
-    ) = TagManageViewModel(
-        tagRepository = repo,
-        findMergeCandidatesUseCase = FindMergeCandidatesUseCase(repo, parser),
-        mergeTagsUseCase = MergeTagsUseCase(repo, txRepo, reportRepo),
-        parser = parser,
-    )
-
-    private fun mergeCandidateRepo(): FakeTagRepository {
-        val repo = fourRootRepo(tag(11, "教材", 1L), tag(12, "教材费", 1L))
-        repo.impactByTagId = mapOf(
-            11L to TagDeleteImpact(1, 5, listOf("教材")),
-            12L to TagDeleteImpact(1, 3, listOf("教材费")),
-        )
-        return repo
-    }
-
-    /** [NLTransactionParser] 手写 fake：可控可用性、返回与异常。 */
-    private class FakeParser(var available: Boolean = true) : NLTransactionParser {
-        var generateResult: String? = null
-        var generateThrows: Throwable? = null
-
-        override suspend fun isAvailable(): Boolean = available
-
-        override suspend fun generate(systemInstruction: String, userText: String): String? {
-            generateThrows?.let { throw it }
-            return generateResult
-        }
-    }
-
-    /** [TransactionRepository] 手写 fake：仅承载合并前的 occurredAt 快照。 */
-    private class FakeTransactionRepository : TransactionRepository {
-        var occurredAts: List<Long> = emptyList()
-        var occurredAtsGate: CompletableDeferred<Unit>? = null
-        var occurredAtsError: Throwable? = null
-
-        override suspend fun add(transaction: Transaction): Long = 0L
-
-        override suspend fun delete(transactionId: Long) = Unit
-
-        override fun observeExpenseSumBetween(startInclusiveMs: Long, endExclusiveMs: Long): Flow<Long> = flowOf(0L)
-        override fun observeIncomeSumExcludingTagBetween(
-            startInclusiveMs: Long,
-            endExclusiveMs: Long,
-            excludedTagName: String,
-        ): Flow<Long> = flowOf(0L)
-
-        override fun observeRecent(limit: Int): Flow<List<RecentTransaction>> = flowOf(emptyList())
-
-        override fun observeHeldCents(): Flow<Long> = flowOf(0L)
-
-        override suspend fun getWindowTotals(startInclusiveMs: Long, endExclusiveMs: Long): WindowTotals = WindowTotals(0L, 0L)
-
-        override suspend fun getExpenseByCategory(
-            startInclusiveMs: Long,
-            endExclusiveMs: Long,
-        ): List<CategoryExpense> = emptyList()
-
-        override fun observeFiltered(
-            startInclusiveMs: Long?,
-            endExclusiveMs: Long?,
-            tagIds: List<Long>,
-            noteKeyword: String?,
-            accountFilter: AccountFilter,
-            limit: Int,
-            type: com.expfal.yunayu.domain.model.TransactionType?,
-            uncategorizedOnly: Boolean,
-        ): Flow<List<RecentTransaction>> = flowOf(emptyList())
-
-        override fun observeUncategorizedCount(): Flow<Int> = flowOf(0)
-
-        override suspend fun getUncategorized(): List<RecentTransaction> = emptyList()
-
-        override suspend fun assignTags(assignments: Map<Long, List<Long>>) = Unit
-
-        override suspend fun getOccurredAtsByTagIds(tagIds: List<Long>): List<Long> {
-            occurredAtsError?.let { throw it }
-            occurredAtsGate?.let { it.await() }
-            return occurredAts
-        }
-
-        override suspend fun getById(id: Long): Transaction? = null
-
-        override suspend fun updateTransaction(transaction: Transaction) = Unit
-
-        override suspend fun countUncategorizedBetween(startInclusiveMs: Long, endExclusiveMs: Long): Int = 0
-
-        override suspend fun getMaxExpenseCentsBetween(startInclusiveMs: Long, endExclusiveMs: Long): Long? = null
-
-        override suspend fun getBetween(startInclusiveMs: Long, endExclusiveMs: Long): List<RecentTransaction> = emptyList()
-    }
-
-    /** [ReportRepository] 手写 fake：合并标脏无副作用。 */
-    private class FakeReportRepository : ReportRepository {
-        override fun observeByType(type: ReportPeriodType): Flow<List<Report>> = flowOf(emptyList())
-
-        override suspend fun getByKey(periodType: ReportPeriodType, periodKey: String): Report? = null
-
-        override suspend fun upsert(report: Report) = Unit
-
-        override suspend fun invalidateWhereWindowContains(epochMillis: Long) = Unit
-    }
+    private fun viewModel(repo: TagRepository) = TagManageViewModel(tagRepository = repo)
 }

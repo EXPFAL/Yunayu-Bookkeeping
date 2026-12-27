@@ -11,22 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/**
- * Yunayu 品牌形状：以 Material3 默认 [Shapes] 为基底，仅覆写 medium=16.dp
- * （卡片大圆角）、small=10.dp（chips/小控件协调），其余沿用默认。
- */
+/** Yunayu 品牌形状：大圆角主卡（20dp）、轻圆角小控件（12dp）。 */
 internal val YUNAYU_SHAPES: Shapes = Shapes(
-    medium = RoundedCornerShape(16.dp),
-    small = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(24.dp),
+    medium = RoundedCornerShape(18.dp),
+    small = RoundedCornerShape(12.dp),
 )
 
-/**
- * Yunayu 品牌排版：以 Material3 默认 [Typography] 为基底，仅覆写
- * headlineLarge/displayLarge/headlineMedium/titleLarge 四个金额专用 style——
- * 在默认 TextStyle 上仅加 fontWeight=Bold + fontFeatureSettings="tnum"（数字等宽），
- * 字号/行高/字族沿用默认不动（防布局回归）。
- * 注意：仅金额数字使用此四 style，勿扩展至通用文本。
- */
+/** Yunayu 品牌排版：金额专用 style 启用粗体与等宽数字 `tnum`。 */
 internal val YUNAYU_TYPOGRAPHY: Typography = Typography().let { base ->
     base.copy(
         headlineLarge = base.headlineLarge.copy(
@@ -49,12 +41,7 @@ internal val YUNAYU_TYPOGRAPHY: Typography = Typography().let { base ->
 }
 
 /**
- * Yunayu Material3 主题：深色模式默认跟随系统（PRD 学业友好交互 4）。
- *
- * 品牌主题：樱粉 + 奶油暖调、扁平圆润、低饱和、温馨童趣。浅/深两套品牌色见 Color.kt。
- * 以 Material3 默认 lightColorScheme/darkColorScheme 为基底，仅覆写品牌 token
- * （error 及 onSecondary 等未列出的语义映射保持默认基底派生），保证既有语义色调用零回归。
- * 挂载 colorScheme/shapes/typography 三件套。
+ * Yunayu Material3 主题：奶油画布 + 纯白主卡 + 克制樱粉点缀；深色自动反转为暖炭底 + 提亮樱粉。
  */
 @Composable
 fun YunayuTheme(
@@ -65,35 +52,47 @@ fun YunayuTheme(
         darkColorScheme(
             background = DARK_BACKGROUND,
             surface = DARK_SURFACE,
+            surfaceContainer = DARK_SURFACE_CONTAINER,
+            surfaceContainerLow = DARK_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = DARK_SURFACE_CONTAINER_HIGH,
             surfaceVariant = DARK_SURFACE_VARIANT,
             primary = DARK_PRIMARY,
             onPrimary = DARK_ON_PRIMARY,
             primaryContainer = DARK_PRIMARY_CONTAINER,
             onPrimaryContainer = DARK_ON_PRIMARY_CONTAINER,
             secondary = DARK_SECONDARY,
+            onSecondary = DARK_ON_SECONDARY,
             secondaryContainer = DARK_SECONDARY_CONTAINER,
+            onSecondaryContainer = DARK_ON_SECONDARY_CONTAINER,
             tertiary = DARK_TERTIARY,
             tertiaryContainer = DARK_TERTIARY_CONTAINER,
             onSurface = DARK_ON_SURFACE,
             onSurfaceVariant = DARK_ON_SURFACE_VARIANT,
             outline = DARK_OUTLINE,
+            outlineVariant = DARK_OUTLINE_VARIANT,
         )
     } else {
         lightColorScheme(
             background = LIGHT_BACKGROUND,
             surface = LIGHT_SURFACE,
+            surfaceContainer = LIGHT_SURFACE_CONTAINER,
+            surfaceContainerLow = LIGHT_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = LIGHT_SURFACE_CONTAINER_HIGH,
             surfaceVariant = LIGHT_SURFACE_VARIANT,
             primary = LIGHT_PRIMARY,
             onPrimary = LIGHT_ON_PRIMARY,
             primaryContainer = LIGHT_PRIMARY_CONTAINER,
             onPrimaryContainer = LIGHT_ON_PRIMARY_CONTAINER,
             secondary = LIGHT_SECONDARY,
+            onSecondary = LIGHT_ON_SECONDARY,
             secondaryContainer = LIGHT_SECONDARY_CONTAINER,
+            onSecondaryContainer = LIGHT_ON_SECONDARY_CONTAINER,
             tertiary = LIGHT_TERTIARY,
             tertiaryContainer = LIGHT_TERTIARY_CONTAINER,
             onSurface = LIGHT_ON_SURFACE,
             onSurfaceVariant = LIGHT_ON_SURFACE_VARIANT,
             outline = LIGHT_OUTLINE,
+            outlineVariant = LIGHT_OUTLINE_VARIANT,
         )
     }
     MaterialTheme(

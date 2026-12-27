@@ -1,12 +1,9 @@
 package com.expfal.yunayu.data.di
 
-import com.expfal.yunayu.data.crypto.AndroidApiKeyCipher
-import com.expfal.yunayu.data.crypto.ApiKeyCipher
 import com.expfal.yunayu.data.repository.AccountRepositoryImpl
 import com.expfal.yunayu.data.repository.BackupReminderRepositoryImpl
 import com.expfal.yunayu.data.repository.BackupRepositoryImpl
 import com.expfal.yunayu.data.repository.MonthlyBudgetRepositoryImpl
-import com.expfal.yunayu.data.repository.NlApiConfigRepositoryImpl
 import com.expfal.yunayu.data.repository.NotificationPreferencesRepositoryImpl
 import com.expfal.yunayu.data.repository.QuickAddTemplateRepositoryImpl
 import com.expfal.yunayu.data.repository.ReportRepositoryImpl
@@ -21,7 +18,6 @@ import com.expfal.yunayu.domain.repository.AccountRepository
 import com.expfal.yunayu.domain.repository.BackupReminderRepository
 import com.expfal.yunayu.domain.repository.BackupRepository
 import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
-import com.expfal.yunayu.domain.repository.NlApiConfigRepository
 import com.expfal.yunayu.domain.repository.NotificationPreferencesRepository
 import com.expfal.yunayu.domain.repository.QuickAddTemplateRepository
 import com.expfal.yunayu.domain.repository.ReportRepository
@@ -73,10 +69,6 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindNlApiConfigRepository(impl: NlApiConfigRepositoryImpl): NlApiConfigRepository
-
-    @Binds
-    @Singleton
     abstract fun bindQuickAddTemplateRepository(impl: QuickAddTemplateRepositoryImpl): QuickAddTemplateRepository
 
     @Binds
@@ -98,8 +90,4 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindThemePreferencesRepository(impl: ThemePreferencesRepositoryImpl): ThemePreferencesRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindApiKeyCipher(impl: AndroidApiKeyCipher): ApiKeyCipher
 }

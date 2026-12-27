@@ -1074,3 +1074,27 @@ interface SemesterBudgetEngine {
 - **记账键盘**：`NumberPad` 增加 `+` / `-` / `=`，保存前求值两段运算；常用模板存 DataStore，只填表不落库。
 - **API**：连接测试用当前输入直调 parser，成功后仍由用户保存；认证头支持 Bearer / api-key / 两者；`max_completion_tokens` 默认 256。
 - **主题**：DataStore 记住跟随系统 / 浅色 / 深色。
+
+---
+
+## 43. 2.0.0「谷谷歌歌」：纯离线瘦身、实时统计与全站视觉重构
+
+- **版本号**：`app/build.gradle.kts` 升级为 `versionCode = 8`、`versionName = "2.0.0"`。
+- **纯离线与零网络权限**：
+  - `app/src/main/AndroidManifest.xml` 移除 `INTERNET` 权限，仅保留 `VIBRATE` 与 `POST_NOTIFICATIONS`。
+  - 移除 `:domain` 下全部 `nl/`、`DeepReadReportUseCase`、`AddParsedTransactionUseCase`、`ApplyOrganizeUseCase`、`FindMergeCandidatesUseCase` 及相关模型/仓储接口。
+  - 移除 `:data` 下 `ApiKeyCipher`、`NlParseModule`、`ApiNlParser`、`CompletionRequester`、`NlApiConfigRepositoryImpl` 及网络依赖。
+  - 移除 `:ui` 下 `apiconfig/`、`organize/`、`TagMergeSheet`、`NlParseSection`、`QuickAddNoteSuggest`、`OrganizeModule`、`TagMergeModule` 及已废弃的 `LedgerEntryLayout`。
+- **单页实时统计**：
+  - 新增 `:domain` `stats/LoadPeriodStatsUseCase` 与对应模型与单测；`ReportScreen` / `ReportViewModel` 重构为无缓存实时聚合（周 / 月切换、预算额度联动、近 6 期趋势、分类占比下钻、本期大额 Top 3）。
+  - Room schema 保持 v11 不变，避免破坏存量数据库与备份文件兼容性。
+- **分类体系与预算智能推荐**：
+  - `ExpenseSeedTags`（4 根 19 叶子）与 `IncomeTags`（6 叶子）对齐精简体系；`PostSubscriptionChargeUseCase` 优先匹配 `软件订阅` 并回退兼容旧名 `订阅`。
+  - `MonthlyBudgetEngine` 新增 `RecentMonthExpense` 与默认方法 `getRecentMonthsExpenses(today)`，`MonthlyBudgetEngineImpl` 优先查询前两个完整自然月支出（无支出时回退当月）。
+  - `MonthlyBudgetViewModel` 提供 `buildBudgetRecommendations`（均花 < ¥1000 按 ¥50 取整，否则 ¥100 取整，去重产出 `偏省 / 近两月均 / 留余量` 最多 3 档）。
+- **全站视觉与交互体系**：
+  - `Color.kt` / `Theme.kt` 确立奶油画布（`#FBF6F4` / 深色 `#181316`）、纯白描边主卡（`#FFFFFF` / `#251E22`）、可可棕主色（`#7A4F4F` / `#F2B8C6`）与克制樱粉容器（`#FCEBEF` / `#3D2830`）。
+  - 新增 `CategoryDot.kt`（26 枚 Compose Canvas 1.8dp 圆角描边极简线性矢量图标 + 18 色柔和底色，全站统一使用 `CategoryBadge`）。
+  - 重绘首页（顶栏 `Yunayu`、纯白 Hero 卡、按天分组卡片、悬浮胶囊底栏、分组卡片侧栏并加载真实应用图标）、记一笔（4×4 圆形纯数字键盘 + 竖胶囊保存键）、统计、收支管理、订阅开支、账户管理、标签管理、备份与恢复、编辑交易/转账（复用 `NumberPad` + 软键盘保存按钮）及月度预算弹层。
+  - `DateTimePickers.kt` 重做为单抽屉奶油底 `ModalBottomSheet`（`YunayuCalendarCard` 月历 + `rememberSnapFlingBehavior` 吸附式时/分滚轮 + 昨天/此刻快捷按钮），并导出 `YunayuDateRangeSheet` 供收支管理页自定义日期范围复用。
+  - `TagManageScreen.kt` 拖拽手柄改用 `detectVerticalDragGestures` + `localToRoot` 全局 Y 坐标换算目标槽位，拖拽期间锁定 `LazyColumn` 滚动，加入触感反馈、行内跟手平移与边框浮起效果。

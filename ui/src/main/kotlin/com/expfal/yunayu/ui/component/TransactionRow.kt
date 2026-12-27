@@ -3,27 +3,26 @@ package com.expfal.yunayu.ui.component
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.TransactionType
+import com.expfal.yunayu.ui.util.formatClock
 import com.expfal.yunayu.ui.util.formatSignedCents
 import com.expfal.yunayu.ui.util.formatTime
 
 /**
- * 公共交易行组件：左列标签名 + 时间·账户 + 备注，右列方向化金额。
- *
- * 金额口径：收入「+金额」以 [MaterialTheme.colorScheme.primary] 展示，支出「-金额」以常规色
- * 展示；账户紧随时间之后（未指定账户显示「未指定」）；备注仅在非空且非空白时渲染
- * （最多两行、超出省略）。[trailing] 非空时在金额之后渲染，供删除按钮等插槽扩展使用。
- * [onClick] 非空时整行可点（首页最近记录进入编辑等）。
+ * 公共交易行组件：左侧统一分类色点徽章，中间分类名 + 备注/账户，右侧粗体等宽金额与时刻。
  */
 @Composable
 fun TransactionRow(
@@ -31,38 +30,55 @@ fun TransactionRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    showDate: Boolean = true,
 ) {
     val isIncome = transaction.type == TransactionType.INCOME
+    val timeText = if (showDate) formatTime(transaction.occurredAt) else formatClock(transaction.occurredAt)
+    val subtitle = buildList {
+        transaction.note?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        add(transaction.accountName ?: "未指定")
+    }.joinToString(" · ")
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
+        CategoryBadge(tagName = transaction.tagName, isIncome = isIncome, size = 34.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(transaction.tagName ?: "未分类", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "${formatTime(transaction.occurredAt)} · ${transaction.accountName ?: "未指定"}",
+                text = transaction.tagName ?: "未分类",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            val note = transaction.note
-            if (!note.isNullOrBlank()) {
-                Text(
-                    note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-        Text(
-            text = formatSignedCents(transaction.amountCents, transaction.type),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        )
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = formatSignedCents(transaction.amountCents, transaction.type),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isIncome) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         trailing?.invoke()
     }
 }

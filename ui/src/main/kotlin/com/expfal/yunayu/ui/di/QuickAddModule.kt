@@ -4,7 +4,6 @@ import com.expfal.yunayu.domain.repository.ReportRepository
 import com.expfal.yunayu.domain.repository.TagRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.repository.TransferRepository
-import com.expfal.yunayu.domain.usecase.AddParsedTransactionUseCase
 import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
 import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
@@ -33,11 +32,6 @@ object QuickAddModule {
         transactionRepository: TransactionRepository,
         reportRepository: ReportRepository,
     ): AddTransactionUseCase = AddTransactionUseCase(transactionRepository, reportRepository)
-
-    @Provides
-    fun provideAddParsedTransactionUseCase(
-        addTransaction: AddTransactionUseCase,
-    ): AddParsedTransactionUseCase = AddParsedTransactionUseCase(addTransaction)
 
     @Provides
     fun provideRecordTransferUseCase(
