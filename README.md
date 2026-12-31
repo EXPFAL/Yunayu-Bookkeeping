@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **项目已全面转向全新重构版 [SpineMsg](https://github.com/EXPFAL/SpineMsg)，本仓库现已只读归档。**
+>
+> - 新版采用 **瑞士白黑 × 荧光黄 + 48dp 左黑竖脊 + IM 气泡记账流** 全新设计语言，独立包名 `com.expfal.spinemsg.app`，可与旧版「云娅记账」在手机上共存。
+> - **数据无缝迁移**：在本版「备份与恢复」中导出 JSON 备份，安装 [SpineMsg](https://github.com/EXPFAL/SpineMsg) 后直接导入即可完整恢复全部账本。
+> - 如仍偏好「奶油白 × 樱粉」旧版界面，可继续从本仓库 [Releases (v2.1.0)](https://github.com/EXPFAL/Yunayu-Bookkeeping/releases/tag/v2.1.0) 下载安装。
+
 <p align="center">
   <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" height="96" alt="Yunayu · 云娅记账" />
 </p>
